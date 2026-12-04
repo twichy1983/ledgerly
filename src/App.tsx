@@ -1,7 +1,7 @@
-import { ArrowLeftRight, BarChart3, CalendarClock, LayoutDashboard, PiggyBank, Settings as SettingsIcon, Target, Upload } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, CalendarClock, LayoutDashboard, PiggyBank, Settings as SettingsIcon, Tags, Upload } from 'lucide-react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import Bills from './pages/Bills';
 import Buckets from './pages/Buckets';
+import Categories from './pages/Categories';
 import Dashboard from './pages/Dashboard';
 import Import from './pages/Import';
 import Reports from './pages/Reports';
@@ -12,8 +12,8 @@ import Transactions from './pages/Transactions';
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
-  { to: '/bills', label: 'Bills & Subscriptions', icon: CalendarClock },
-  { to: '/plan', label: 'Spending Plan', icon: Target },
+  { to: '/plan', label: 'Spending Plan', icon: CalendarClock },
+  { to: '/categories', label: 'Spending Categories', icon: Tags },
   { to: '/buckets', label: 'Buckets', icon: PiggyBank },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
 ];
@@ -46,8 +46,9 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/transactions" element={<Transactions />} />
-          <Route path="/bills" element={<Bills />} />
           <Route path="/plan" element={<SpendingPlan />} />
+          <Route path="/categories" element={<Categories />} />
+          <Route path="/bills" element={<Navigate to="/plan" replace />} />
           <Route path="/buckets" element={<Buckets />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/import" element={<Import />} />

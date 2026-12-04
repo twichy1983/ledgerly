@@ -24,12 +24,12 @@ Back up your data by copying `data/finance.db` (while the app is stopped).
 | Area | Features |
 |---|---|
 | **Import CSV** | Drag in any bank/card CSV. Auto-detects columns, date format, single-amount vs Debit/Credit columns, and card sign conventions; preview before import. The column layout is remembered per account. Duplicate rows from overlapping statements are skipped. Every import can be undone. |
-| **Transactions** | Search & filter by account, category, date range, bill. Click a category to change it inline; bulk-categorize, link to a bill or delete. Editing a transaction can "apply to all from this payee" and "always categorize this way" (creates a rule). Payee names are cleaned up automatically (`SQ *TACO LIBRE` → `Taco Libre`). |
-| **Bills & Subscriptions** | Bills, subscriptions and recurring income with a frequency and due date. Payments are matched automatically by description text + amount tolerance (or any amount for variable bills like utilities). Schedule view shows paid / due soon / not seen yet. **Detected recurring** scans your history and suggests bills to track in one click. |
-| **Spending Plan** | Monthly spending goals per category or category group, with progress, 3-month averages, one-month overrides and "suggest goals from history". The summary shows income − bills − bucket savings − goals = unplanned money. |
+| **Transactions** | Search & filter by account, category, date range, planned payment. Click a category to change it inline; bulk-categorize, link to a planned payment or delete. Editing a transaction can "apply to all from this payee" and "always categorize this way" (creates a rule). Payee names are cleaned up automatically (`SQ *TACO LIBRE` → `Taco Libre`). |
+| **Spending Plan** | Every payment you expect: bills, subscriptions and income, as recurring series (weekly to yearly) or one-time payments. A month view lists each due date with its linked bank transaction or status (upcoming / due soon / not seen yet). Payments link automatically by description text + amount tolerance, or by hand with **Link transaction** (best guesses first, plus search). Links and unlinks you make by hand are never overridden by auto-linking. **Detected recurring** suggests series from your history. The summary shows expected income − planned payments − bucket savings − category goals = left over. |
+| **Spending Categories** | Define the categories transactions are sorted into (groups and subcategories; spending, income or transfer). Optional monthly goal per category or group with progress, 3-month averages, one-month overrides and "suggest goals from history". |
 | **Buckets** | Sinking funds (car maintenance, home products, clothing, vacation, gifts…). Each fills by a monthly amount, linked categories draw it down, balances roll over. Optional savings target and date with "needs $X/mo" pacing, plus manual add/withdraw. |
 | **Reports** | Income vs spending by month, spending by category and payee for any date range. |
-| **Settings** | Accounts, categories (income / spending / transfer groups) and auto-categorize rules. Transfer categories (card payments, account transfers) are excluded from income and spending so nothing is double counted. |
+| **Settings** | Accounts and auto-categorize rules. |
 
 ## Try it with sample data
 

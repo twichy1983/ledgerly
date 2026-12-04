@@ -195,6 +195,8 @@ core.put('/transactions/:id', (req, res) => {
   tx(() => {
     run('UPDATE transactions SET date = ?, amount_cents = ?, payee = ?, category_id = ?, bill_id = ?, notes = ? WHERE id = ?',
       next.date, next.amount_cents, next.payee, next.category_id, next.bill_id, next.notes, id);
+    // a hand-made link change sticks: auto-matching won't override it
+    if (next.bill_id !== cur.bill_id) run('UPDATE transactions SET bill_locked = 1, bill_due_date = NULL WHERE id = ?', id);
     // "apply to all from this payee"
     if (b.apply_to_similar && next.payee && b.category_id !== undefined) {
       similar = run('UPDATE transactions SET category_id = ? WHERE payee = ? COLLATE NOCASE AND id <> ?', next.category_id, next.payee, id).changes;
@@ -216,7 +218,7 @@ core.post('/transactions/bulk', (req, res) => {
   tx(() => {
     if (req.body.action === 'delete') changed = run(`DELETE FROM transactions WHERE id IN (${inList})`).changes;
     if ('category_id' in req.body) changed = run(`UPDATE transactions SET category_id = ? WHERE id IN (${inList})`, intOrNull(req.body.category_id)).changes;
-    if ('bill_id' in req.body) changed = run(`UPDATE transactions SET bill_id = ? WHERE id IN (${inList})`, intOrNull(req.body.bill_id)).changes;
+    if ('bill_id' in req.body) changed = run(`UPDATE transactions SET bill_id = ?, bill_due_date = NULL, bill_locked = 1 WHERE id IN (${inList})`, intOrNull(req.body.bill_id)).changes;
   });
   res.json({ changed });
 });

@@ -49,7 +49,7 @@ export const relDay = (d: string) => {
 };
 
 export const FREQ_LABEL: Record<string, string> = {
-  weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', bimonthly: 'Every 2 months', quarterly: 'Quarterly', semiannual: 'Every 6 months', yearly: 'Yearly',
+  once: 'One time', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', bimonthly: 'Every 2 months', quarterly: 'Quarterly', semiannual: 'Every 6 months', yearly: 'Yearly',
 };
 export const ACCOUNT_TYPE_LABEL: Record<string, string> = {
   checking: 'Checking', savings: 'Savings', credit_card: 'Credit card', cash: 'Cash', loan: 'Loan', other: 'Other',

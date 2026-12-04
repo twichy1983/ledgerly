@@ -136,6 +136,13 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (category_id, month)
   );
   `,
+  // v2: manual linking of transactions to planned payments
+  `
+  -- the due date a transaction was linked to by hand (NULL = auto-matched to the nearest due date)
+  ALTER TABLE transactions ADD COLUMN bill_due_date TEXT;
+  -- 1 when the user linked/unlinked by hand, so auto-matching leaves it alone
+  ALTER TABLE transactions ADD COLUMN bill_locked INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {

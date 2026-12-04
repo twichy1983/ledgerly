@@ -246,6 +246,11 @@ tbody tr.selected td { background: var(--accent-soft); }
 .cal-date .d { font-size: 18px; font-weight: 650; }
 .cal-date .m { font-size: 11px; color: var(--muted); text-transform: uppercase; }
 
+.plan-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 100px minmax(0, 1.25fr); gap: 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.plan-row:last-child { border-bottom: 0; }
+.plan-link { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; border-radius: 9px; background: var(--surface-2); min-height: 44px; }
+@media (max-width: 900px) { .plan-row { grid-template-columns: 48px 1fr auto; } .plan-link { grid-column: 1 / -1; } }
+
 /* ---------- charts (validated 2-series palette: income = slot 1 blue, spending = slot 2 orange) ---------- */
 :root { --series-1: #257de0; --series-2: #f47230; --grid: #eceeea; --bar: #2f8f6e; }
 @media (prefers-color-scheme: dark) { :root { --series-1: #338ced; --series-2: #e76624; --grid: #252d29; --bar: #35b98a; } }

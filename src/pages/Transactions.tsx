@@ -102,7 +102,7 @@ export default function Transactions() {
   const activeChips = useMemo(() => {
     const chips: { key: string; label: string }[] = [];
     if (filters.import_id) chips.push({ key: 'import_id', label: `From import #${filters.import_id}` });
-    if (filters.bill_id) chips.push({ key: 'bill_id', label: filters.bill_id === 'any' ? 'Linked to any bill' : `Bill: ${bills.find((b) => b.id === Number(filters.bill_id))?.name ?? filters.bill_id}` });
+    if (filters.bill_id) chips.push({ key: 'bill_id', label: filters.bill_id === 'any' ? 'Linked to any planned payment' : `Planned payment: ${bills.find((b) => b.id === Number(filters.bill_id))?.name ?? filters.bill_id}` });
     if (filters.bucket_id) chips.push({ key: 'bucket_id', label: `Bucket #${filters.bucket_id}` });
     if (filters.kind) chips.push({ key: 'kind', label: `Type: ${filters.kind}` });
     if (filters.from && !filters.range) chips.push({ key: 'from', label: `From ${fmtDate(filters.from)}` });
@@ -156,8 +156,8 @@ export default function Transactions() {
             <strong>{selected.size} selected</strong>
             <CategorySelect className="compact" value={null} emptyLabel="Set category…" onChange={(id) => id && bulk({ category_id: id }, 'Categorized')} />
             <select className="compact" value="" onChange={(e) => e.target.value && bulk({ bill_id: e.target.value === 'none' ? null : Number(e.target.value) }, e.target.value === 'none' ? 'Unlinked' : 'Linked')}>
-              <option value="">Link to bill…</option>
-              <option value="none">— Remove bill link —</option>
+              <option value="">Link to planned payment…</option>
+              <option value="none">— Remove link —</option>
               {bills.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
             <button className="small" onClick={() => bulk({ category_id: null }, 'Uncategorized')}>Clear category</button>
@@ -197,7 +197,7 @@ export default function Transactions() {
                     <td style={{ maxWidth: 360 }}>
                       <div className="row" style={{ gap: 6 }}>
                         <span className="ellipsis" style={{ fontWeight: 550 }}>{t.payee ?? t.description}</span>
-                        {t.bill_name && <span className="badge blue" title="Linked bill"><Link2 size={11} />{t.bill_name}</span>}
+                        {t.bill_name && <span className="badge blue" title="Linked planned payment"><Link2 size={11} />{t.bill_name}</span>}
                       </div>
                       <div className="faint small ellipsis">{t.description}{t.notes ? ` · ${t.notes}` : ''}</div>
                     </td>
@@ -360,9 +360,9 @@ export function TransactionEditor({ tx, onClose, onSaved }: { tx: Transaction | 
           <CategorySelect value={f.category_id} onChange={(id) => set({ category_id: id })} />
         </label>
         <label className="field">
-          Bill / subscription
+          Planned payment
           <select value={f.bill_id ?? ''} onChange={(e) => set({ bill_id: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">— Not a bill payment —</option>
+            <option value="">— Not linked —</option>
             {bills.map((b) => <option key={b.id} value={b.id}>{b.name} ({fmt(b.amount_cents)})</option>)}
           </select>
         </label>

@@ -70,7 +70,7 @@ export default function Dashboard() {
           <TrendChart data={data.trend} />
         </div>
         <div className="card">
-          <div className="card-head"><h2>Upcoming bills</h2><Link to="/bills" className="small">All bills</Link></div>
+          <div className="card-head"><h2>Upcoming payments</h2><Link to="/plan" className="small">Spending Plan</Link></div>
           {data.upcoming_bills.length ? (
             data.upcoming_bills.slice(0, 7).map((o) => (
               <div className="list-item" key={`${o.bill_id}-${o.due_date}`}>
@@ -84,7 +84,7 @@ export default function Dashboard() {
               </div>
             ))
           ) : (
-            <div className="muted small">Nothing due in the next 3 weeks. <Link to="/bills">Add bills</Link> to track them.</div>
+            <div className="muted small">Nothing due in the next 3 weeks. <Link to="/plan">Add planned payments</Link> to track bills and subscriptions.</div>
           )}
         </div>
       </div>
@@ -95,7 +95,7 @@ export default function Dashboard() {
           <CategoryBars rows={data.spending_by_category} linkRange={range} limit={7} />
         </div>
         <div className="card">
-          <div className="card-head"><h2>Spending goals</h2><Link to="/plan" className="small">Plan</Link></div>
+          <div className="card-head"><h2>Category goals</h2><Link to="/categories" className="small">Categories</Link></div>
           {data.budgets.length ? (
             data.budgets.slice(0, 6).map((b) => (
               <div key={b.id} style={{ marginBottom: 10 }}>
@@ -108,7 +108,7 @@ export default function Dashboard() {
               </div>
             ))
           ) : (
-            <div className="muted small">No goals yet. <Link to="/plan">Set monthly spending goals</Link> for categories like dining out or groceries.</div>
+            <div className="muted small">No goals yet. <Link to="/categories">Set monthly goals</Link> for categories like dining out or groceries.</div>
           )}
         </div>
         <div className="card">

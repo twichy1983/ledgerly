@@ -4,12 +4,12 @@ import {
   type Bill, EFFECTIVE_KIND, FREQUENCIES, billSchedule, categoryTree, detectRecurring, matchBills, nextDue, txCount,
 } from '../services.ts';
 import {
-  HttpError, addDays, addMonthsToMonth, intOrNull, isISODate, isMonth, monthEnd, monthOf, monthStart, monthsBetween, required, strOrNull, today,
+  HttpError, addDays, addMonthsToMonth, daysBetween, intOrNull, isISODate, isMonth, monthEnd, monthOf, monthStart, monthsBetween, required, strOrNull, today,
 } from '../util.ts';
 
 export const planning = Router();
 
-const MONTHLY_FACTOR: Record<string, number> = { weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, bimonthly: 1 / 2, quarterly: 1 / 3, semiannual: 1 / 6, yearly: 1 / 12 };
+const MONTHLY_FACTOR: Record<string, number> = { once: 0, weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, bimonthly: 1 / 2, quarterly: 1 / 3, semiannual: 1 / 6, yearly: 1 / 12 };
 const BILL_KINDS = ['bill', 'subscription', 'income'];
 
 function monthParam(v: unknown): string {
@@ -98,13 +98,62 @@ planning.get('/bills/schedule', (req, res) => {
   res.json(out);
 });
 
+// ---------------------------------------------------------------- manual linking
+const LINK_TX_SELECT = `SELECT t.id, t.date, t.amount_cents, t.description, t.payee, t.bill_id, t.bill_due_date, t.bill_locked,
+                               a.name AS account_name, b.name AS bill_name
+                          FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN bills b ON b.id = t.bill_id`;
+
+/** Transactions that could be the payment for one due date of a planned payment, best guesses first. */
+planning.get('/bills/:id/candidates', (req, res) => {
+  const bill = get<Bill>('SELECT * FROM bills WHERE id = ?', Number(req.params.id));
+  if (!bill) throw new HttpError(404, 'Planned payment not found');
+  const due = isISODate(req.query.due) ? req.query.due : bill.anchor_date;
+  const income = bill.kind === 'income';
+  const rows = all<any>(
+    `${LINK_TX_SELECT} WHERE t.date BETWEEN ? AND ? AND t.amount_cents ${income ? '>' : '<'} 0 ORDER BY t.date`,
+    addDays(due, -45), addDays(due, 45),
+  );
+  const words = [bill.match_pattern, bill.name].filter(Boolean).join(' ').toUpperCase().split(/\W+/).filter((w) => w.length >= 3);
+  const scored = rows.map((t) => {
+    const text = `${t.description} ${t.payee ?? ''}`.toUpperCase();
+    const textHit = bill.match_pattern && text.includes(bill.match_pattern.toUpperCase()) ? 1 : words.some((w) => text.includes(w)) ? 0.6 : 0;
+    const amtDiff = Math.abs(Math.abs(t.amount_cents) - bill.amount_cents) / Math.max(bill.amount_cents, 100);
+    const dayDiff = Math.abs(daysBetween(due, t.date));
+    const score = textHit * 3 + Math.max(0, 1 - amtDiff) * 2 + Math.max(0, 1 - dayDiff / 45) - (t.bill_id ? 1.5 : 0);
+    return { ...t, score: Math.round(score * 100) / 100 };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  res.json(scored.slice(0, 30));
+});
+
+/** Link a transaction to a planned payment by hand, optionally to a specific due date. */
+planning.post('/bills/:id/link', (req, res) => {
+  const bill = get<Bill>('SELECT * FROM bills WHERE id = ?', Number(req.params.id));
+  if (!bill) throw new HttpError(404, 'Planned payment not found');
+  const txId = Number(req.body.transaction_id);
+  if (!get('SELECT 1 FROM transactions WHERE id = ?', txId)) throw new HttpError(404, 'Transaction not found');
+  const due = isISODate(req.body.due_date) ? req.body.due_date : null;
+  tx(() => {
+    // a due date holds one payment: release whatever was hand-linked to it before
+    if (due) run('UPDATE transactions SET bill_due_date = NULL WHERE bill_id = ? AND bill_due_date = ? AND id <> ?', bill.id, due, txId);
+    run('UPDATE transactions SET bill_id = ?, bill_due_date = ?, bill_locked = 1, category_id = COALESCE(category_id, ?) WHERE id = ?', bill.id, due, bill.category_id, txId);
+  });
+  res.json({ ok: true });
+});
+
+/** Unlink a transaction from its planned payment; it stays unlinked even when auto-matching runs again. */
+planning.post('/bills/unlink', (req, res) => {
+  run('UPDATE transactions SET bill_id = NULL, bill_due_date = NULL, bill_locked = 1 WHERE id = ?', Number(req.body.transaction_id));
+  res.json({ ok: true });
+});
+
 planning.get('/bills/:id', (req, res) => {
   const b = get<Bill>('SELECT * FROM bills WHERE id = ?', Number(req.params.id));
   if (!b) throw new HttpError(404, 'Bill not found');
   const t = today();
   res.json({
     ...decorateBill(b),
-    schedule: billSchedule(b, addDays(t, -365), addDays(t, 60)).reverse(),
+    schedule: billSchedule(b, b.anchor_date < addDays(t, -365) ? b.anchor_date : addDays(t, -365), b.anchor_date > addDays(t, 60) ? b.anchor_date : addDays(t, 60)).reverse(),
     payments: all(`SELECT t.*, a.name AS account_name FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.bill_id = ? ORDER BY t.date DESC LIMIT 60`, b.id),
   });
 });
@@ -202,6 +251,42 @@ planning.put('/budgets', (req, res) => {
     if (month === '*' && isMonth(req.body.view_month)) run('DELETE FROM budgets WHERE category_id = ? AND month = ?', categoryId, req.body.view_month);
   });
   res.json({ ok: true });
+});
+
+/** Sum of category goals for a month: per top-level group, the larger of the group goal and its children's goals. */
+function budgetedTotal(month: string): number {
+  const budgets = budgetFor(month);
+  const { cats } = categoryTree();
+  let total = 0;
+  for (const top of cats.filter((c) => !c.parent_id && c.kind === 'expense')) {
+    const childSum = cats.filter((c) => c.parent_id === top.id).reduce((s, c) => s + (budgets.get(c.id)?.amount ?? 0), 0);
+    total += Math.max(budgets.get(top.id)?.amount ?? 0, childSum);
+  }
+  return total;
+}
+
+// ================================================================ spending plan (expected payments for a month)
+planning.get('/plan', (req, res) => {
+  const month = monthParam(req.query.month);
+  const from = monthStart(month);
+  const to = monthEnd(month);
+  const t = today();
+  const bills = all<Bill & { category_name: string | null }>(
+    'SELECT b.*, c.name AS category_name FROM bills b LEFT JOIN categories c ON c.id = b.category_id WHERE b.active = 1',
+  );
+  const txInfo = (id: number | null) => (id ? get(`${LINK_TX_SELECT} WHERE t.id = ?`, id) : null);
+  const decorate = (b: (typeof bills)[number]) => (o: ReturnType<typeof billSchedule>[number]) => ({
+    ...o,
+    name: b.name, kind: b.kind, frequency: b.frequency, amount_cents: b.amount_cents, autopay: b.autopay,
+    category_name: b.category_name, variable: b.amount_tolerance_pct === null, transaction: txInfo(o.transaction_id),
+  });
+  const items = bills.flatMap((b) => billSchedule(b, from, to).map(decorate(b)));
+  items.sort((a, b) => a.due_date.localeCompare(b.due_date) || a.name.localeCompare(b.name));
+  // when viewing the current month, also surface anything from the previous 60 days that never showed up
+  const earlier = month === monthOf(t)
+    ? bills.flatMap((b) => billSchedule(b, addDays(from, -60), addDays(from, -1)).filter((o) => o.status === 'overdue').map(decorate(b)))
+    : [];
+  res.json({ month, summary: monthSummary(month), budgeted_cents: budgetedTotal(month), items, earlier_unpaid: earlier });
 });
 
 // ================================================================ buckets (sinking funds)

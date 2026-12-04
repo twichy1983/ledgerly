@@ -87,22 +87,23 @@ export interface Bill {
   active: number;
   notes: string | null;
 }
-export type Frequency = 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
-export const FREQUENCIES: Frequency[] = ['weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'];
+export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
+export const FREQUENCIES: Frequency[] = ['once', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'];
 
 export function periodDays(f: Frequency): number {
-  return { weekly: 7, biweekly: 14, monthly: 30, bimonthly: 61, quarterly: 91, semiannual: 182, yearly: 365 }[f];
+  return { once: 30, weekly: 7, biweekly: 14, monthly: 30, bimonthly: 61, quarterly: 91, semiannual: 182, yearly: 365 }[f];
 }
 function monthsStep(f: Frequency): number | null {
   return { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, yearly: 12 }[f as string] ?? null;
 }
 
-/** Due dates for a bill within [from, to], inclusive. */
 /**
- * Due dates for a bill within [from, to], inclusive. The schedule runs forward from the anchor date, and
- * backward from it no further than `floor` (e.g. the first linked payment), so history shows as paid.
+ * Due dates for a planned payment within [from, to], inclusive. A one-time payment has a single date. A recurring
+ * series runs forward from the anchor date, and backward from it no further than `floor` (e.g. the first linked
+ * payment), so history shows as paid.
  */
 export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_date'>, from: string, to: string, floor?: string): string[] {
+  if (bill.frequency === 'once') return bill.anchor_date >= from && bill.anchor_date <= to ? [bill.anchor_date] : [];
   const out: string[] = [];
   const end = bill.end_date && bill.end_date < to ? bill.end_date : to;
   const start = floor && floor < bill.anchor_date ? floor : bill.anchor_date;
@@ -119,8 +120,9 @@ export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_
   return out;
 }
 
-/** Window (days either side of a due date) in which a payment counts for that occurrence. */
+/** Window (days either side of a due date) in which a payment counts for that occurrence when auto-matching. */
 export function graceDays(f: Frequency): number {
+  if (f === 'once') return 30;
   return Math.min(12, Math.floor(periodDays(f) * 0.4));
 }
 
@@ -132,34 +134,42 @@ function amountMatches(bill: Bill, amountCents: number): boolean {
   return diff <= Math.max(100, (bill.amount_cents * bill.amount_tolerance_pct) / 100) || diff === 0;
 }
 
-export function billMatchesTx(bill: Bill, t: { description: string; payee: string | null; amount_cents: number; account_id: number }): boolean {
+export function billMatchesTx(bill: Bill, t: { description: string; payee: string | null; amount_cents: number; account_id: number; date?: string }): boolean {
   if (!bill.match_pattern) return false;
   if (bill.account_id && bill.account_id !== t.account_id) return false;
+  // a one-time payment only matches near its due date
+  if (bill.frequency === 'once' && t.date && Math.abs(daysBetween(bill.anchor_date, t.date)) > graceDays('once')) return false;
   const p = bill.match_pattern.toUpperCase();
   const hit = t.description.toUpperCase().includes(p) || (t.payee ?? '').toUpperCase().includes(p);
   return hit && amountMatches(bill, t.amount_cents);
 }
 
-/** Link unlinked transactions to active bills whose pattern + amount match. Returns number linked. */
+/**
+ * Auto-link transactions to active planned payments whose text + amount match. Transactions the user linked or
+ * unlinked by hand (bill_locked) are never touched. Returns number linked.
+ */
 export function matchBills(opts: { ids?: number[]; billId?: number } = {}): number {
   const bills = all<Bill>(`SELECT * FROM bills WHERE active = 1 AND match_pattern IS NOT NULL AND match_pattern <> ''${opts.billId ? ` AND id = ${Number(opts.billId)}` : ''}`);
   if (!bills.length) return 0;
-  let where = 'bill_id IS NULL';
+  let where = 'bill_id IS NULL AND bill_locked = 0';
   if (opts.ids) {
     if (!opts.ids.length) return 0;
     where += ` AND id IN (${opts.ids.map(Number).join(',')})`;
   }
   const rows = all<{ id: number; description: string; payee: string | null; amount_cents: number; account_id: number; category_id: number | null; date: string }>(
-    `SELECT id, description, payee, amount_cents, account_id, category_id, date FROM transactions WHERE ${where}`,
+    `SELECT id, description, payee, amount_cents, account_id, category_id, date FROM transactions WHERE ${where} ORDER BY date`,
   );
+  // one-time payments take a single transaction
+  const onceTaken = new Set(all<{ bill_id: number }>("SELECT DISTINCT t.bill_id FROM transactions t JOIN bills b ON b.id = t.bill_id WHERE b.frequency = 'once'").map((r) => r.bill_id));
   let linked = 0;
   tx(() => {
     for (const t of rows) {
-      const candidates = bills.filter((b) => billMatchesTx(b, t));
+      const candidates = bills.filter((b) => !(b.frequency === 'once' && onceTaken.has(b.id)) && billMatchesTx(b, t));
       if (!candidates.length) continue;
       candidates.sort((a, b) => Math.abs(Math.abs(t.amount_cents) - a.amount_cents) - Math.abs(Math.abs(t.amount_cents) - b.amount_cents));
       const bill = candidates[0];
       run('UPDATE transactions SET bill_id = ?, category_id = COALESCE(category_id, ?) WHERE id = ?', bill.id, bill.category_id, t.id);
+      if (bill.frequency === 'once') onceTaken.add(bill.id);
       linked++;
     }
   });
@@ -173,40 +183,57 @@ export interface Occurrence {
   transaction_id: number | null;
   paid_cents: number | null;
   paid_date: string | null;
+  manual: boolean;
 }
 
-/** Due occurrences for a bill in [from, to], each matched to at most one linked payment. */
+/**
+ * Due occurrences for a planned payment in [from, to], each matched to at most one linked transaction.
+ * Transactions linked by hand to a specific due date are assigned to it first; the rest go to the nearest
+ * due date within the grace window.
+ */
 export function billSchedule(bill: Bill, from: string, to: string): Occurrence[] {
   const grace = graceDays(bill.frequency);
-  const first = get<{ d: string | null }>('SELECT MIN(date) d FROM transactions WHERE bill_id = ?', bill.id)?.d;
+  const first = get<{ d: string | null }>('SELECT MIN(COALESCE(bill_due_date, date)) d FROM transactions WHERE bill_id = ?', bill.id)?.d;
   const dues = occurrences(bill, from, to, first ? addDays(first, -grace) : undefined);
-  const pays = all<{ id: number; date: string; amount_cents: number }>(
-    'SELECT id, date, amount_cents FROM transactions WHERE bill_id = ? AND date BETWEEN ? AND ? ORDER BY date',
-    bill.id,
-    addDays(from, -grace),
-    addDays(to, grace),
+  const pays = all<{ id: number; date: string; amount_cents: number; bill_due_date: string | null }>(
+    'SELECT id, date, amount_cents, bill_due_date FROM transactions WHERE bill_id = ? AND (date BETWEEN ? AND ? OR bill_due_date BETWEEN ? AND ?) ORDER BY date',
+    bill.id, addDays(from, -grace), addDays(to, grace), from, to,
   );
   const used = new Set<number>();
-  const t = today();
-  return dues.map((due) => {
+  const assigned = new Map<string, (typeof pays)[number]>();
+  for (const due of dues) {
+    const p = pays.find((x) => x.bill_due_date === due && !used.has(x.id));
+    if (p) (assigned.set(due, p), used.add(p.id));
+  }
+  for (const due of dues) {
+    if (assigned.has(due)) continue;
     let best: (typeof pays)[number] | undefined;
     for (const p of pays) {
-      if (used.has(p.id)) continue;
+      if (used.has(p.id) || p.bill_due_date) continue;
       const dist = Math.abs(daysBetween(due, p.date));
       if (dist <= grace && (!best || dist < Math.abs(daysBetween(due, best.date)))) best = p;
     }
-    if (best) used.add(best.id);
-    const status: Occurrence['status'] = best ? 'paid' : due < t ? 'overdue' : daysBetween(t, due) <= 3 ? 'due_soon' : 'upcoming';
-    return { bill_id: bill.id, due_date: due, status, transaction_id: best?.id ?? null, paid_cents: best ? Math.abs(best.amount_cents) : null, paid_date: best?.date ?? null };
+    if (best) (assigned.set(due, best), used.add(best.id));
+  }
+  const t = today();
+  return dues.map((due) => {
+    const p = assigned.get(due);
+    const status: Occurrence['status'] = p ? 'paid' : due < t ? 'overdue' : daysBetween(t, due) <= 3 ? 'due_soon' : 'upcoming';
+    return { bill_id: bill.id, due_date: due, status, transaction_id: p?.id ?? null, paid_cents: p ? Math.abs(p.amount_cents) : null, paid_date: p?.date ?? null, manual: !!p?.bill_due_date };
   });
 }
 
 export function nextDue(bill: Bill): string | null {
   const t = today();
+  if (bill.frequency === 'once') {
+    const paid = get('SELECT 1 FROM transactions WHERE bill_id = ? LIMIT 1', bill.id);
+    return paid ? null : bill.anchor_date;
+  }
   const sched = billSchedule(bill, addDays(t, -periodDays(bill.frequency)), addDays(t, periodDays(bill.frequency) * 2 + 31));
   const unpaid = sched.find((o) => o.status !== 'paid');
   return unpaid?.due_date ?? null;
 }
+
 
 // ---------- recurring detection: suggest bills/subscriptions from history ----------
 export interface Suggestion {
