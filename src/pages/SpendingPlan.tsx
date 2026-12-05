@@ -2,7 +2,7 @@ import { CalendarClock, CheckCircle2, Link2, Plus, RefreshCw, Search, Sparkles, 
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs, type Bill, type Frequency, type MonthSummary, type Occurrence, type Transaction } from '../api';
-import { FREQ_LABEL, centsToInput, fmt, fmtDate, fmtMonth, fmtShortDate, relDay, thisMonth, toCents, todayISO } from '../format';
+import { DEFAULT_MONTH_DAYS, FREQ_LABEL, centsToInput, dayOfMonth, freqLabel, parseMonthDays, fmt, fmtDate, fmtMonth, fmtShortDate, relDay, thisMonth, toCents, todayISO } from '../format';
 import { CategorySelect, Empty, Modal, Money, MoneyInput, MonthNav, useApi, useData } from '../components/ui';
 
 const KIND_LABEL = { bill: 'Bill', subscription: 'Subscription', income: 'Income' } as const;
@@ -26,6 +26,7 @@ interface LinkedTx {
 }
 interface PlanItem extends Occurrence {
   frequency: Frequency;
+  month_days: string | null;
   transaction: LinkedTx | null;
 }
 interface PlanData {
@@ -122,7 +123,7 @@ export default function SpendingPlan() {
                   {suggestions.data.map((s, i) => (
                     <tr key={i}>
                       <td style={{ fontWeight: 600 }}>{s.payee}</td>
-                      <td><span className={`badge ${s.kind === 'income' ? 'green' : s.kind === 'subscription' ? 'blue' : ''}`}>{KIND_LABEL[s.kind]}</span> <span className="muted">{FREQ_LABEL[s.frequency]}</span></td>
+                      <td><span className={`badge ${s.kind === 'income' ? 'green' : s.kind === 'subscription' ? 'blue' : ''}`}>{KIND_LABEL[s.kind]}</span> <span className="muted">{freqLabel(s.frequency)}</span></td>
                       <td className="muted">{s.occurrences}×</td>
                       <td className="muted nowrap">{fmtDate(s.last_date)}</td>
                       <td className="right"><Money cents={s.amount_cents} />{s.variable_amount && <div className="faint small">varies</div>}</td>
@@ -258,7 +259,7 @@ function PlanRow({ o, onOpen, onLink, onUnlink }: { o: PlanItem; onOpen: (id: nu
       <div style={{ minWidth: 0 }}>
         <button className="ghost" style={{ padding: 0, fontWeight: 650 }} onClick={() => onOpen(o.bill_id)}>{o.name}</button>
         <div className="faint small">
-          {o.frequency === 'once' ? 'One-time' : FREQ_LABEL[o.frequency]}
+          {freqLabel(o.frequency, o.month_days)}
           {o.autopay ? ' · Autopay' : ''}
           {o.category_name ? ` · ${o.category_name}` : ''}
           {o.status !== 'paid' && ` · ${relDay(o.due_date)}`}
@@ -322,7 +323,7 @@ function AllPayments({ bills, onOpen }: { bills: Bill[]; onOpen: (id: number) =>
                         <div style={{ fontWeight: 600 }}>{b.name} {b.autopay ? <span className="badge">Autopay</span> : null} {!b.active && <span className="badge">Inactive</span>}</div>
                         <div className="faint small">{b.match_pattern ? `Auto-links "${b.match_pattern}" · ${b.linked_count} linked` : `Manual linking only · ${b.linked_count} linked`}</div>
                       </td>
-                      <td className="muted nowrap">{b.frequency === 'once' ? fmtDate(b.anchor_date) : FREQ_LABEL[b.frequency]}</td>
+                      <td className="muted nowrap">{b.frequency === 'once' ? fmtDate(b.anchor_date) : freqLabel(b.frequency, b.month_days)}</td>
                       <td className="nowrap">{b.next_due ? <>{fmtShortDate(b.next_due)} <span className="faint small">{relDay(b.next_due)}</span></> : b.frequency === 'once' ? <span className="badge green">Paid</span> : '—'}</td>
                       <td className="nowrap">{b.last_paid_date ? <>{fmtShortDate(b.last_paid_date)} · <Money cents={b.last_paid_cents} /></> : <span className="faint">—</span>}</td>
                       <td className="muted">{b.category_name ?? '—'}</td>
@@ -399,6 +400,7 @@ function PaymentEditor({ bill, onClose, onSaved }: { bill: Partial<Bill>; onClos
     amount: centsToInput(bill.amount_cents ?? null),
     once: bill.frequency === 'once',
     frequency: (bill.frequency && bill.frequency !== 'once' ? bill.frequency : 'monthly') as Frequency,
+    month_days: parseMonthDays(bill.month_days).length >= 2 ? parseMonthDays(bill.month_days) : DEFAULT_MONTH_DAYS[2],
     anchor_date: bill.anchor_date ?? todayISO(),
     end_date: bill.end_date ?? '',
     category_id: bill.category_id ?? null,
@@ -425,7 +427,7 @@ function PaymentEditor({ bill, onClose, onSaved }: { bill: Partial<Bill>; onClos
     const cents = toCents(f.amount);
     if (cents === null) return setErr('Enter the expected amount');
     const body = {
-      name: f.name, kind: f.kind, amount_cents: Math.abs(cents), frequency: f.once ? 'once' : f.frequency, anchor_date: f.anchor_date,
+      name: f.name, kind: f.kind, amount_cents: Math.abs(cents), frequency: f.once ? 'once' : f.frequency, month_days: !f.once && f.frequency === 'monthly_days' ? f.month_days.join(',') : null, anchor_date: f.anchor_date,
       end_date: f.once ? null : f.end_date || null, category_id: f.category_id, account_id: f.account_id,
       match_pattern: f.autolink ? f.match_pattern : null, amount_tolerance_pct: f.variable ? null : Number(f.tolerance) || 0,
       autopay: f.autopay, active: f.active, notes: f.notes,
@@ -467,12 +469,32 @@ function PaymentEditor({ bill, onClose, onSaved }: { bill: Partial<Bill>; onClos
           <label className="field">
             How often
             <select value={f.frequency} onChange={(e) => set({ frequency: e.target.value as Frequency })}>
-              {Object.entries(FREQ_LABEL).filter(([k]) => k !== 'once').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {Object.entries(FREQ_LABEL).filter(([k]) => k !== 'once').map(([k, v]) => <option key={k} value={k}>{k === 'monthly_days' ? '[X] times a month…' : v}</option>)}
             </select>
           </label>
         )}
+        {!f.once && f.frequency === 'monthly_days' && (
+          <div className="field full">
+            <span>Times a month, on these days</span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <select value={f.month_days.length} style={{ width: 'auto' }}
+                onChange={(e) => set({ month_days: DEFAULT_MONTH_DAYS[Number(e.target.value)] })}>
+                {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n === 2 ? 'Twice' : `${n} times`}</option>)}
+              </select>
+              <span className="muted">a month, on the</span>
+              {f.month_days.map((d, i) => (
+                <select key={i} value={d} style={{ width: 'auto' }} aria-label={`Payment ${i + 1} day of month`}
+                  onChange={(e) => set({ month_days: f.month_days.map((x, j) => (j === i ? Number(e.target.value) : x)) })}>
+                  {Array.from({ length: 31 }, (_, k) => k + 1).map((n) => <option key={n} value={n}>{n === 31 ? 'Last day' : dayOfMonth(n)}</option>)}
+                </select>
+              ))}
+            </div>
+            {new Set(f.month_days).size !== f.month_days.length && <span className="hint" style={{ color: 'var(--neg)' }}>Pick a different day for each payment.</span>}
+            <span className="hint">A day past the end of a short month (e.g. the 30th in February) falls on its last day.</span>
+          </div>
+        )}
         <label className="field">
-          {f.once ? 'Due date' : 'Next due date'} {!f.once && <span className="hint">— sets the schedule</span>}
+          {f.once ? 'Due date' : f.frequency === 'monthly_days' ? 'Starting from' : 'Next due date'} {!f.once && <span className="hint">{f.frequency === 'monthly_days' ? '— first payment on or after this date' : '— sets the schedule'}</span>}
           <input type="date" value={f.anchor_date} onChange={(e) => set({ anchor_date: e.target.value })} />
         </label>
         {!f.once && (
@@ -569,7 +591,7 @@ function PaymentDetail({ id, onClose, onEdit, onLink, onChanged }: {
       footer={<><button className="danger ghost left" onClick={del}>Delete</button><Link to={`/transactions?bill_id=${id}`} className="btn">All linked transactions</Link><button className="primary" onClick={() => onEdit(b)}>Edit</button></>}
     >
       <div className="grid cols-4" style={{ marginBottom: 16 }}>
-        <div><div className="stat-label">Expected</div><div className="stat-value" style={{ fontSize: 20 }}>{fmt(b.amount_cents)}</div><div className="stat-sub">{b.frequency === 'once' ? 'One-time' : FREQ_LABEL[b.frequency]}</div></div>
+        <div><div className="stat-label">Expected</div><div className="stat-value" style={{ fontSize: 20 }}>{fmt(b.amount_cents)}</div><div className="stat-sub">{freqLabel(b.frequency, b.month_days)}</div></div>
         <div><div className="stat-label">{b.frequency === 'once' ? 'Due' : 'Next due'}</div><div className="stat-value" style={{ fontSize: 20 }}>{b.next_due ? fmtShortDate(b.next_due) : b.frequency === 'once' ? 'Paid' : '—'}</div><div className="stat-sub">{b.next_due ? relDay(b.next_due) : ''}</div></div>
         <div><div className="stat-label">Avg. recent payment</div><div className="stat-value" style={{ fontSize: 20 }}>{fmt(b.avg_paid_cents)}</div></div>
         <div><div className="stat-label">{b.frequency === 'once' ? 'Linked' : 'Per year'}</div><div className="stat-value" style={{ fontSize: 20 }}>{b.frequency === 'once' ? b.linked_count : fmt(b.monthly_cents * 12, { whole: true })}</div></div>

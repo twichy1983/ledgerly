@@ -1,5 +1,5 @@
 import { all, get, run, tx } from './db.ts';
-import { addDays, addMonths, daysBetween, median, today } from './util.ts';
+import { addDays, addMonths, addMonthsToMonth, daysBetween, median, monthEnd, monthOf, today } from './util.ts';
 
 // =====================================================================
 // Rules: auto-categorize + rename payees
@@ -86,12 +86,14 @@ export interface Bill {
   autopay: number;
   active: number;
   notes: string | null;
+  /** for frequency 'monthly_days': comma-separated days of the month, e.g. "1,15" (31 = last day of the month) */
+  month_days: string | null;
 }
-export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
-export const FREQUENCIES: Frequency[] = ['once', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'];
+export type Frequency = 'once' | 'monthly_days' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
+export const FREQUENCIES: Frequency[] = ['once', 'monthly_days', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'];
 
 export function periodDays(f: Frequency): number {
-  return { once: 30, weekly: 7, biweekly: 14, monthly: 30, bimonthly: 61, quarterly: 91, semiannual: 182, yearly: 365 }[f];
+  return { once: 30, monthly_days: 15, weekly: 7, biweekly: 14, monthly: 30, bimonthly: 61, quarterly: 91, semiannual: 182, yearly: 365 }[f];
 }
 function monthsStep(f: Frequency): number | null {
   return { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, yearly: 12 }[f as string] ?? null;
@@ -102,12 +104,25 @@ function monthsStep(f: Frequency): number | null {
  * series runs forward from the anchor date, and backward from it no further than `floor` (e.g. the first linked
  * payment), so history shows as paid.
  */
-export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_date'>, from: string, to: string, floor?: string): string[] {
+export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_date'> & { month_days?: string | null }, from: string, to: string, floor?: string): string[] {
   if (bill.frequency === 'once') return bill.anchor_date >= from && bill.anchor_date <= to ? [bill.anchor_date] : [];
   const out: string[] = [];
   const end = bill.end_date && bill.end_date < to ? bill.end_date : to;
   const start = floor && floor < bill.anchor_date ? floor : bill.anchor_date;
   const lo = from > start ? from : start;
+  if (bill.frequency === 'monthly_days') {
+    // fixed days every month, e.g. the 1st and 15th; days past the month's end fall on its last day
+    const days = parseMonthDays(bill.month_days);
+    if (!days.length || lo > end) return out;
+    for (let m = monthOf(lo); m <= monthOf(end); m = addMonthsToMonth(m, 1)) {
+      const last = Number(monthEnd(m).slice(8));
+      for (const d of [...new Set(days.map((x) => Math.min(x, last)))]) {
+        const date = `${m}-${String(d).padStart(2, '0')}`;
+        if (date >= lo && date <= end) out.push(date);
+      }
+    }
+    return out;
+  }
   const step = monthsStep(bill.frequency);
   const anchorDay = Number(bill.anchor_date.slice(8, 10));
   // jump close to `lo` instead of iterating from the anchor (n may be negative)
@@ -120,9 +135,14 @@ export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_
   return out;
 }
 
+export function parseMonthDays(s: string | null | undefined): number[] {
+  return [...new Set((s ?? '').split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n >= 1 && n <= 31))].sort((a, b) => a - b);
+}
+
 /** Window (days either side of a due date) in which a payment counts for that occurrence when auto-matching. */
-export function graceDays(f: Frequency): number {
+export function graceDays(f: Frequency, monthDays?: string | null): number {
   if (f === 'once') return 30;
+  if (f === 'monthly_days') return Math.min(12, Math.floor((30 / Math.max(1, parseMonthDays(monthDays).length)) * 0.4));
   return Math.min(12, Math.floor(periodDays(f) * 0.4));
 }
 
@@ -192,7 +212,7 @@ export interface Occurrence {
  * due date within the grace window.
  */
 export function billSchedule(bill: Bill, from: string, to: string): Occurrence[] {
-  const grace = graceDays(bill.frequency);
+  const grace = graceDays(bill.frequency, bill.month_days);
   const first = get<{ d: string | null }>('SELECT MIN(COALESCE(bill_due_date, date)) d FROM transactions WHERE bill_id = ?', bill.id)?.d;
   const dues = occurrences(bill, from, to, first ? addDays(first, -grace) : undefined);
   const pays = all<{ id: number; date: string; amount_cents: number; bill_due_date: string | null }>(

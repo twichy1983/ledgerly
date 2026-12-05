@@ -143,6 +143,10 @@ const MIGRATIONS: string[] = [
   -- 1 when the user linked/unlinked by hand, so auto-matching leaves it alone
   ALTER TABLE transactions ADD COLUMN bill_locked INTEGER NOT NULL DEFAULT 0;
   `,
+  // v3: "N times a month" schedules — days of the month, e.g. '1,15' (31 = last day)
+  `
+  ALTER TABLE bills ADD COLUMN month_days TEXT;
+  `,
 ];
 
 function migrate() {

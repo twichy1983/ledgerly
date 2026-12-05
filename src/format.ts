@@ -49,8 +49,27 @@ export const relDay = (d: string) => {
 };
 
 export const FREQ_LABEL: Record<string, string> = {
-  once: 'One time', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', bimonthly: 'Every 2 months', quarterly: 'Quarterly', semiannual: 'Every 6 months', yearly: 'Yearly',
+  once: 'One time', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', monthly_days: 'Times a month', bimonthly: 'Every 2 months', quarterly: 'Quarterly', semiannual: 'Every 6 months', yearly: 'Yearly',
 };
+export function parseMonthDays(s: string | null | undefined): number[] {
+  return [...new Set((s ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 31))].sort((a, b) => a - b);
+}
+/** "1st", "22nd", "last day" (31 stands for the last day of the month) */
+export function dayOfMonth(d: number): string {
+  if (d >= 31) return 'last day';
+  const suffix = d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th';
+  return `${d}${suffix}`;
+}
+/** Human label for a schedule, e.g. "Twice a month (1st & 15th)". */
+export function freqLabel(frequency: string, monthDays?: string | null): string {
+  if (frequency === 'once') return 'One-time';
+  if (frequency !== 'monthly_days') return FREQ_LABEL[frequency] ?? frequency;
+  const days = parseMonthDays(monthDays).map(dayOfMonth);
+  const times = days.length === 2 ? 'Twice a month' : `${days.length} times a month`;
+  return days.length ? `${times} (${days.slice(0, -1).join(', ')} & ${days[days.length - 1]})` : times;
+}
+export const DEFAULT_MONTH_DAYS: Record<number, number[]> = { 2: [1, 15], 3: [1, 10, 20], 4: [1, 8, 15, 22], 5: [1, 7, 13, 19, 25], 6: [1, 6, 11, 16, 21, 26] };
+
 export const ACCOUNT_TYPE_LABEL: Record<string, string> = {
   checking: 'Checking', savings: 'Savings', credit_card: 'Credit card', cash: 'Cash', loan: 'Loan', other: 'Other',
 };

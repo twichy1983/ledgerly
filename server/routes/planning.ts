@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { all, get, run, tx } from '../db.ts';
 import {
-  type Bill, EFFECTIVE_KIND, FREQUENCIES, billSchedule, categoryTree, detectRecurring, matchBills, nextDue, txCount,
+  type Bill, EFFECTIVE_KIND, FREQUENCIES, billSchedule, parseMonthDays, categoryTree, detectRecurring, matchBills, nextDue, txCount,
 } from '../services.ts';
 import {
   HttpError, addDays, addMonthsToMonth, daysBetween, intOrNull, isISODate, isMonth, monthEnd, monthOf, monthStart, monthsBetween, required, strOrNull, today,
@@ -11,6 +11,8 @@ export const planning = Router();
 
 const MONTHLY_FACTOR: Record<string, number> = { once: 0, weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, bimonthly: 1 / 2, quarterly: 1 / 3, semiannual: 1 / 6, yearly: 1 / 12 };
 const BILL_KINDS = ['bill', 'subscription', 'income'];
+const monthlyFactor = (b: Pick<Bill, 'frequency' | 'month_days'>) =>
+  b.frequency === 'monthly_days' ? parseMonthDays(b.month_days).length : (MONTHLY_FACTOR[b.frequency] ?? 1);
 
 function monthParam(v: unknown): string {
   return isMonth(v) ? v : monthOf(today());
@@ -31,7 +33,7 @@ function decorateBill(b: Bill & Record<string, any>) {
     last_paid_date: last?.date ?? null,
     last_paid_cents: last ? Math.abs(last.amount_cents) : null,
     avg_paid_cents: stats.avg_cents,
-    monthly_cents: Math.round(b.amount_cents * (MONTHLY_FACTOR[b.frequency] ?? 1)),
+    monthly_cents: Math.round(b.amount_cents * monthlyFactor(b)),
   };
 }
 
@@ -53,13 +55,19 @@ function billBody(b: any) {
   if (b.end_date && !isISODate(b.end_date)) throw new HttpError(400, 'Invalid end date');
   const amount = intOrNull(b.amount_cents);
   if (amount === null || amount < 0) throw new HttpError(400, 'Amount is required');
+  let monthDays: string | null = null;
+  if (frequency === 'monthly_days') {
+    const days = parseMonthDays(Array.isArray(b.month_days) ? b.month_days.join(',') : String(b.month_days ?? ''));
+    if (days.length < 2 || days.length > 6) throw new HttpError(400, 'Pick 2 to 6 different days of the month');
+    monthDays = days.join(',');
+  }
   const tol = b.amount_tolerance_pct === null || b.amount_tolerance_pct === '' || b.amount_tolerance_pct === undefined ? null : Number(b.amount_tolerance_pct);
   return [
     required(b.name, 'Name'), kind, amount, frequency, b.anchor_date, strOrNull(b.end_date), intOrNull(b.category_id), intOrNull(b.account_id),
-    strOrNull(b.match_pattern), tol, b.autopay ? 1 : 0, b.active === false || b.active === 0 ? 0 : 1, strOrNull(b.notes),
+    strOrNull(b.match_pattern), tol, b.autopay ? 1 : 0, b.active === false || b.active === 0 ? 0 : 1, strOrNull(b.notes), monthDays,
   ] as const;
 }
-const BILL_COLS = 'name, kind, amount_cents, frequency, anchor_date, end_date, category_id, account_id, match_pattern, amount_tolerance_pct, autopay, active, notes';
+const BILL_COLS = 'name, kind, amount_cents, frequency, anchor_date, end_date, category_id, account_id, match_pattern, amount_tolerance_pct, autopay, active, notes, month_days';
 
 planning.post('/bills', (req, res) => {
   const { id } = run(`INSERT INTO bills (${BILL_COLS}) VALUES (${BILL_COLS.split(',').map(() => '?').join(',')})`, ...billBody(req.body));
@@ -277,7 +285,7 @@ planning.get('/plan', (req, res) => {
   const txInfo = (id: number | null) => (id ? get(`${LINK_TX_SELECT} WHERE t.id = ?`, id) : null);
   const decorate = (b: (typeof bills)[number]) => (o: ReturnType<typeof billSchedule>[number]) => ({
     ...o,
-    name: b.name, kind: b.kind, frequency: b.frequency, amount_cents: b.amount_cents, autopay: b.autopay,
+    name: b.name, kind: b.kind, frequency: b.frequency, month_days: b.month_days, amount_cents: b.amount_cents, autopay: b.autopay,
     category_name: b.category_name, variable: b.amount_tolerance_pct === null, transaction: txInfo(o.transaction_id),
   });
   const items = bills.flatMap((b) => billSchedule(b, from, to).map(decorate(b)));

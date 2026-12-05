@@ -57,13 +57,15 @@ export interface Transaction {
   notes: string | null;
   import_id: number | null;
 }
-export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
+export type Frequency = 'once' | 'monthly_days' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
 export interface Bill {
   id: number;
   name: string;
   kind: 'bill' | 'subscription' | 'income';
   amount_cents: number;
   frequency: Frequency;
+  /** for 'monthly_days': days of the month, e.g. "1,15" (31 = last day) */
+  month_days: string | null;
   anchor_date: string;
   end_date: string | null;
   category_id: number | null;
