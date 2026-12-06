@@ -2,7 +2,7 @@ import { CalendarClock, CheckCircle2, Link2, Plus, RefreshCw, Search, Sparkles, 
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs, type Bill, type Frequency, type MonthSummary, type Occurrence, type Transaction } from '../api';
-import { DEFAULT_MONTH_DAYS, FREQ_LABEL, centsToInput, dayOfMonth, freqLabel, parseMonthDays, fmt, fmtDate, fmtMonth, fmtShortDate, relDay, thisMonth, toCents, todayISO } from '../format';
+import { DEFAULT_MONTH_DAYS, FREQ_LABEL, centsToInput, dayOfMonth, freqLabel, parseMonthDays, weekdayOfMonthLabel, fmt, fmtDate, fmtMonth, fmtShortDate, relDay, thisMonth, toCents, todayISO } from '../format';
 import { CategorySelect, Empty, Modal, Money, MoneyInput, MonthNav, useApi, useData } from '../components/ui';
 
 const KIND_LABEL = { bill: 'Bill', subscription: 'Subscription', income: 'Income' } as const;
@@ -27,6 +27,7 @@ interface LinkedTx {
 interface PlanItem extends Occurrence {
   frequency: Frequency;
   month_days: string | null;
+  anchor_date: string;
   transaction: LinkedTx | null;
 }
 interface PlanData {
@@ -234,13 +235,19 @@ function MonthView({ data, onOpen, onLink, onUnlink, onAdd, onDetect }: {
   const half = (cents: number) => [Math.floor(cents / 2), cents - Math.floor(cents / 2)] as const;
   const [bucket1, bucket2] = half(data.summary.bucket_contrib_cents);
   const [goals1, goals2] = half(data.budgeted_cents);
-  // Which paychecks count toward each pay period (Settings → Pay periods). 'next': a paycheck pays for the period that
-  // starts on or after its due date — the 1st funds the 1st–15th, the 2nd–15th fund the 16th–end, and the 16th–end
-  // fund next month's 1st–15th. 'same': a paycheck counts in the period its due date falls in.
+  // Which paychecks count toward each pay period (Settings → Pay periods). 'next': a paycheck due on the last day of a
+  // period pays for the period after it — the 15th funds the 16th–end, the month's last day funds next month's
+  // 1st–15th — and any other paycheck counts in the period it falls in (e.g. a check on the 16th–30th funds the
+  // 16th–end). 'same': every paycheck counts in the period its due date falls in.
   const fundedNext = (data.settings?.paycheck_period ?? 'next') === 'next';
   const income = data.items.filter((i) => i.kind === 'income');
-  const income1 = fundedNext ? [...(data.prev_income ?? []), ...income.filter((i) => day(i) === 1)] : income.filter((i) => day(i) <= 15);
-  const income2 = fundedNext ? income.filter((i) => day(i) >= 2 && day(i) <= 15) : income.filter((i) => day(i) > 15);
+  const isLastDayOfMonth = (i: PlanItem) => i.due_date.slice(0, 7) !== addDaysISO(i.due_date, 1).slice(0, 7);
+  const income1 = fundedNext
+    ? [...(data.prev_income ?? []).filter(isLastDayOfMonth), ...income.filter((i) => day(i) <= 14)]
+    : income.filter((i) => day(i) <= 15);
+  const income2 = fundedNext
+    ? income.filter((i) => day(i) >= 15 && !isLastDayOfMonth(i))
+    : income.filter((i) => day(i) > 15);
   const row = (o: PlanItem) => <PlanRow key={`${o.bill_id}-${o.due_date}`} o={o} onOpen={onOpen} onLink={onLink} onUnlink={onUnlink} />;
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -270,6 +277,12 @@ function MonthView({ data, onOpen, onLink, onUnlink, onAdd, onDetect }: {
       </div>
     </div>
   );
+}
+
+function addDaysISO(date: string, n: number): string {
+  const d = new Date(date + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
 
 /** Totals for one pay period (1st–15th or 16th–end): the paychecks assigned to it minus bills due in it and half the month's savings and goals. */
@@ -323,7 +336,7 @@ function PlanRow({ o, onOpen, onLink, onUnlink }: { o: PlanItem; onOpen: (id: nu
       <div style={{ minWidth: 0 }}>
         <button className="ghost" style={{ padding: 0, fontWeight: 650 }} onClick={() => onOpen(o.bill_id)}>{o.name}</button>
         <div className="faint small">
-          {freqLabel(o.frequency, o.month_days)}
+          {freqLabel(o.frequency, o.month_days, o.anchor_date)}
           {o.autopay ? ' · Autopay' : ''}
           {o.category_name ? ` · ${o.category_name}` : ''}
           {o.status !== 'paid' && ` · ${relDay(o.due_date)}`}
@@ -387,7 +400,7 @@ function AllPayments({ bills, onOpen }: { bills: Bill[]; onOpen: (id: number) =>
                         <div style={{ fontWeight: 600 }}>{b.name} {b.autopay ? <span className="badge">Autopay</span> : null} {!b.active && <span className="badge">Inactive</span>}</div>
                         <div className="faint small">{b.match_pattern ? `Auto-links "${b.match_pattern}" · ${b.linked_count} linked` : `Manual linking only · ${b.linked_count} linked`}</div>
                       </td>
-                      <td className="muted nowrap">{b.frequency === 'once' ? fmtDate(b.anchor_date) : freqLabel(b.frequency, b.month_days)}</td>
+                      <td className="muted nowrap">{b.frequency === 'once' ? fmtDate(b.anchor_date) : freqLabel(b.frequency, b.month_days, b.anchor_date)}</td>
                       <td className="nowrap">{b.next_due ? <>{fmtShortDate(b.next_due)} <span className="faint small">{relDay(b.next_due)}</span></> : b.frequency === 'once' ? <span className="badge green">Paid</span> : '—'}</td>
                       <td className="nowrap">{b.last_paid_date ? <>{fmtShortDate(b.last_paid_date)} · <Money cents={b.last_paid_cents} /></> : <span className="faint">—</span>}</td>
                       <td className="muted">{b.category_name ?? '—'}</td>
@@ -533,7 +546,7 @@ function PaymentEditor({ bill, onClose, onSaved }: { bill: Partial<Bill>; onClos
           <label className="field">
             How often
             <select value={f.frequency} onChange={(e) => set({ frequency: e.target.value as Frequency })}>
-              {Object.entries(FREQ_LABEL).filter(([k]) => k !== 'once').map(([k, v]) => <option key={k} value={k}>{k === 'monthly_days' ? '[X] times a month…' : v}</option>)}
+              {Object.entries(FREQ_LABEL).filter(([k]) => k !== 'once').map(([k, v]) => <option key={k} value={k}>{k === 'monthly_days' ? '[X] times a month…' : k === 'monthly_weekday' ? `Monthly on the ${weekdayOfMonthLabel(f.anchor_date)}` : v}</option>)}
             </select>
           </label>
         )}
@@ -558,7 +571,7 @@ function PaymentEditor({ bill, onClose, onSaved }: { bill: Partial<Bill>; onClos
           </div>
         )}
         <label className="field">
-          {f.once ? 'Due date' : f.frequency === 'monthly_days' ? 'Starting from' : 'Next due date'} {!f.once && <span className="hint">{f.frequency === 'monthly_days' ? '— first payment on or after this date' : '— sets the schedule'}</span>}
+          {f.once ? 'Due date' : f.frequency === 'monthly_days' ? 'Starting from' : 'Next due date'} {!f.once && <span className="hint">{f.frequency === 'monthly_days' ? '— first payment on or after this date' : f.frequency === 'monthly_weekday' ? `— repeats on the ${weekdayOfMonthLabel(f.anchor_date)} of each month` : '— sets the schedule'}</span>}
           <input type="date" value={f.anchor_date} onChange={(e) => set({ anchor_date: e.target.value })} />
         </label>
         {!f.once && (
@@ -655,7 +668,7 @@ function PaymentDetail({ id, onClose, onEdit, onLink, onChanged }: {
       footer={<><button className="danger ghost left" onClick={del}>Delete</button><Link to={`/transactions?bill_id=${id}`} className="btn">All linked transactions</Link><button className="primary" onClick={() => onEdit(b)}>Edit</button></>}
     >
       <div className="grid cols-4" style={{ marginBottom: 16 }}>
-        <div><div className="stat-label">Expected</div><div className="stat-value" style={{ fontSize: 20 }}>{fmt(b.amount_cents)}</div><div className="stat-sub">{freqLabel(b.frequency, b.month_days)}</div></div>
+        <div><div className="stat-label">Expected</div><div className="stat-value" style={{ fontSize: 20 }}>{fmt(b.amount_cents)}</div><div className="stat-sub">{freqLabel(b.frequency, b.month_days, b.anchor_date)}</div></div>
         <div><div className="stat-label">{b.frequency === 'once' ? 'Due' : 'Next due'}</div><div className="stat-value" style={{ fontSize: 20 }}>{b.next_due ? fmtShortDate(b.next_due) : b.frequency === 'once' ? 'Paid' : '—'}</div><div className="stat-sub">{b.next_due ? relDay(b.next_due) : ''}</div></div>
         <div><div className="stat-label">Avg. recent payment</div><div className="stat-value" style={{ fontSize: 20 }}>{fmt(b.avg_paid_cents)}</div></div>
         <div><div className="stat-label">{b.frequency === 'once' ? 'Linked' : 'Per year'}</div><div className="stat-value" style={{ fontSize: 20 }}>{b.frequency === 'once' ? b.linked_count : fmt(b.monthly_cents * 12, { whole: true })}</div></div>

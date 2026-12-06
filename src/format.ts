@@ -49,7 +49,7 @@ export const relDay = (d: string) => {
 };
 
 export const FREQ_LABEL: Record<string, string> = {
-  once: 'One time', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', monthly_days: 'Times a month', bimonthly: 'Every 2 months', quarterly: 'Quarterly', semiannual: 'Every 6 months', yearly: 'Yearly',
+  once: 'One time', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', monthly_weekday: 'Monthly on a weekday', monthly_days: 'Times a month', bimonthly: 'Every 2 months', quarterly: 'Quarterly', semiannual: 'Every 6 months', yearly: 'Yearly',
 };
 export function parseMonthDays(s: string | null | undefined): number[] {
   return [...new Set((s ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 31))].sort((a, b) => a - b);
@@ -61,8 +61,18 @@ export function dayOfMonth(d: number): string {
   return `${d}${suffix}`;
 }
 /** Human label for a schedule, e.g. "Twice a month (1st & 15th)". */
-export function freqLabel(frequency: string, monthDays?: string | null): string {
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const NTH = ['1st', '2nd', '3rd', '4th', 'last'];
+/** "3rd Wednesday" for a date (a 5th weekday is described as "last"). */
+export function weekdayOfMonthLabel(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(date)) return 'same weekday';
+  const nth = Math.min(5, Math.ceil(Number(date.slice(8, 10)) / 7));
+  return `${NTH[nth - 1]} ${WEEKDAYS[new Date(date + 'T00:00:00Z').getUTCDay()]}`;
+}
+
+export function freqLabel(frequency: string, monthDays?: string | null, anchorDate?: string | null): string {
   if (frequency === 'once') return 'One-time';
+  if (frequency === 'monthly_weekday') return anchorDate ? `Monthly on the ${weekdayOfMonthLabel(anchorDate)}` : FREQ_LABEL[frequency];
   if (frequency !== 'monthly_days') return FREQ_LABEL[frequency] ?? frequency;
   const days = parseMonthDays(monthDays).map(dayOfMonth);
   const times = days.length === 2 ? 'Twice a month' : `${days.length} times a month`;

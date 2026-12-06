@@ -9,7 +9,7 @@ import {
 
 export const planning = Router();
 
-const MONTHLY_FACTOR: Record<string, number> = { once: 0, weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, bimonthly: 1 / 2, quarterly: 1 / 3, semiannual: 1 / 6, yearly: 1 / 12 };
+const MONTHLY_FACTOR: Record<string, number> = { once: 0, weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, monthly_weekday: 1, bimonthly: 1 / 2, quarterly: 1 / 3, semiannual: 1 / 6, yearly: 1 / 12 };
 const BILL_KINDS = ['bill', 'subscription', 'income'];
 const monthlyFactor = (b: Pick<Bill, 'frequency' | 'month_days'>) =>
   b.frequency === 'monthly_days' ? parseMonthDays(b.month_days).length : (MONTHLY_FACTOR[b.frequency] ?? 1);
@@ -285,7 +285,7 @@ planning.get('/plan', (req, res) => {
   const txInfo = (id: number | null) => (id ? get(`${LINK_TX_SELECT} WHERE t.id = ?`, id) : null);
   const decorate = (b: (typeof bills)[number]) => (o: ReturnType<typeof billSchedule>[number]) => ({
     ...o,
-    name: b.name, kind: b.kind, frequency: b.frequency, month_days: b.month_days, amount_cents: b.amount_cents, autopay: b.autopay,
+    name: b.name, kind: b.kind, frequency: b.frequency, month_days: b.month_days, anchor_date: b.anchor_date, amount_cents: b.amount_cents, autopay: b.autopay,
     category_name: b.category_name, variable: b.amount_tolerance_pct === null, transaction: txInfo(o.transaction_id),
   });
   const items = bills.flatMap((b) => billSchedule(b, from, to).map(decorate(b)));

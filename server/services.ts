@@ -89,11 +89,11 @@ export interface Bill {
   /** for frequency 'monthly_days': comma-separated days of the month, e.g. "1,15" (31 = last day of the month) */
   month_days: string | null;
 }
-export type Frequency = 'once' | 'monthly_days' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
-export const FREQUENCIES: Frequency[] = ['once', 'monthly_days', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'];
+export type Frequency = 'once' | 'monthly_days' | 'monthly_weekday' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
+export const FREQUENCIES: Frequency[] = ['once', 'monthly_days', 'monthly_weekday', 'weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly'];
 
 export function periodDays(f: Frequency): number {
-  return { once: 30, monthly_days: 15, weekly: 7, biweekly: 14, monthly: 30, bimonthly: 61, quarterly: 91, semiannual: 182, yearly: 365 }[f];
+  return { once: 30, monthly_days: 15, monthly_weekday: 30, weekly: 7, biweekly: 14, monthly: 30, bimonthly: 61, quarterly: 91, semiannual: 182, yearly: 365 }[f];
 }
 function monthsStep(f: Frequency): number | null {
   return { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, yearly: 12 }[f as string] ?? null;
@@ -110,6 +110,15 @@ export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_
   const end = bill.end_date && bill.end_date < to ? bill.end_date : to;
   const start = floor && floor < bill.anchor_date ? floor : bill.anchor_date;
   const lo = from > start ? from : start;
+  if (bill.frequency === 'monthly_weekday') {
+    // the same weekday every month, e.g. the 3rd Wednesday — taken from the anchor date (a 5th weekday means "last")
+    if (lo > end) return out;
+    for (let m = monthOf(lo); m <= monthOf(end); m = addMonthsToMonth(m, 1)) {
+      const date = nthWeekdayOf(m, bill.anchor_date);
+      if (date >= lo && date <= end) out.push(date);
+    }
+    return out;
+  }
   if (bill.frequency === 'monthly_days') {
     // fixed days every month, e.g. the 1st and 15th; days past the month's end fall on its last day
     const days = parseMonthDays(bill.month_days);
@@ -133,6 +142,23 @@ export function occurrences(bill: Pick<Bill, 'frequency' | 'anchor_date' | 'end_
     if (d >= lo) out.push(d);
   }
   return out;
+}
+
+/** Which weekday of the month a date is: weekday 0 (Sun)–6 (Sat), nth 1–4, or 5 meaning the last one. */
+export function weekdayOfMonth(date: string): { weekday: number; nth: number } {
+  return { weekday: new Date(date + 'T00:00:00Z').getUTCDay(), nth: Math.min(5, Math.ceil(Number(date.slice(8)) / 7)) };
+}
+
+/** The date in month 'YYYY-MM' that falls on the same weekday-of-month as `anchor` (e.g. the 3rd Wednesday). */
+export function nthWeekdayOf(month: string, anchor: string): string {
+  const { weekday, nth } = weekdayOfMonth(anchor);
+  const first = new Date(month + '-01T00:00:00Z').getUTCDay();
+  const firstDay = 1 + ((weekday - first + 7) % 7);
+  const last = Number(monthEnd(month).slice(8));
+  let day = firstDay + (nth - 1) * 7;
+  while (day > last) day -= 7;
+  if (nth === 5) while (day + 7 <= last) day += 7;
+  return `${month}-${String(day).padStart(2, '0')}`;
 }
 
 export function parseMonthDays(s: string | null | undefined): number[] {

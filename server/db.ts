@@ -155,8 +155,9 @@ const MIGRATIONS: string[] = [
 
 /** App preferences, with their defaults and allowed values. */
 export const SETTINGS: Record<string, { default: string; values: string[] }> = {
-  // which pay period a paycheck counts toward: the one it pays for (the next period starting on or after its
-  // due date — the 15th funds the 16th–end, the last day funds next month's 1st–15th) or the one it falls in
+  // which pay period a paycheck counts toward: 'next' = a paycheck due on a period's last day pays for the next
+  // period (the 15th funds the 16th–end, the month's last day funds next month's 1st–15th), others count where
+  // they fall; 'same' = always the period it falls in
   paycheck_period: { default: 'next', values: ['next', 'same'] },
 };
 

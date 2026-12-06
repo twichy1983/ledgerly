@@ -26,7 +26,7 @@ const PAYCHECK_PERIOD_OPTIONS = [
   {
     value: 'next',
     label: 'The pay period it pays for',
-    hint: 'A paycheck covers the period starting on or after its due date: a paycheck on the 15th counts toward the 16th–end, and one at the end of the month counts toward the next month’s 1st–15th.',
+    hint: 'A paycheck due on the last day of a pay period pays for the next one: the 15th counts toward the 16th–end, and the month’s last day counts toward the next month’s 1st–15th. Any other paycheck (e.g. one on the 16th) counts toward the period it falls in.',
   },
   {
     value: 'same',

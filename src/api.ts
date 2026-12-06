@@ -57,7 +57,7 @@ export interface Transaction {
   notes: string | null;
   import_id: number | null;
 }
-export type Frequency = 'once' | 'monthly_days' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
+export type Frequency = 'once' | 'monthly_days' | 'monthly_weekday' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
 export interface Bill {
   id: number;
   name: string;
