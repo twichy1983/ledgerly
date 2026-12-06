@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { all, get, run, tx } from '../db.ts';
+import { SETTINGS, all, get, getSettings, run, tx } from '../db.ts';
 import { applyRules, findRule, loadRules, matchBills } from '../services.ts';
 import { HttpError, cleanPayee, intOrNull, isISODate, required, strOrNull } from '../util.ts';
 
@@ -8,6 +8,24 @@ export const core = Router();
 const ACCOUNT_TYPES = ['checking', 'savings', 'credit_card', 'cash', 'loan', 'other'];
 const KINDS = ['expense', 'income', 'transfer'];
 const MATCH_TYPES = ['contains', 'starts_with', 'equals', 'regex'];
+
+// ---------------------------------------------------------------- settings
+core.get('/settings', (_req, res) => {
+  res.json(getSettings());
+});
+
+core.put('/settings', (req, res) => {
+  const body = req.body ?? {};
+  tx(() => {
+    for (const [k, v] of Object.entries(body)) {
+      const s = SETTINGS[k];
+      if (!s) throw new HttpError(400, `Unknown setting ${k}`);
+      if (!s.values.includes(String(v))) throw new HttpError(400, `Invalid value for ${k}`);
+      run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, String(v));
+    }
+  });
+  res.json(getSettings());
+});
 
 // ---------------------------------------------------------------- accounts
 core.get('/accounts', (_req, res) => {

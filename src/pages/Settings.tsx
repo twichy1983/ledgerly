@@ -6,16 +6,61 @@ import { ACCOUNT_TYPE_LABEL, fmtDate } from '../format';
 import { CategorySelect, Modal, Money, useApi, useData } from '../components/ui';
 
 export default function Settings() {
-  const [tab, setTab] = useState<'accounts' | 'rules'>('accounts');
+  const [tab, setTab] = useState<'accounts' | 'rules' | 'plan'>('accounts');
   return (
     <div>
       <div className="page-head"><h1>Accounts & Settings</h1><span className="spacer" /><Link to="/categories">Manage categories in Spending Categories →</Link></div>
       <div className="tabs">
         <button className={tab === 'accounts' ? 'on' : ''} onClick={() => setTab('accounts')}>Accounts</button>
         <button className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>Auto-categorize rules</button>
+        <button className={tab === 'plan' ? 'on' : ''} onClick={() => setTab('plan')}>Spending Plan</button>
       </div>
       {tab === 'accounts' && <Accounts />}
       {tab === 'rules' && <Rules />}
+      {tab === 'plan' && <PlanSettings />}
+    </div>
+  );
+}
+
+const PAYCHECK_PERIOD_OPTIONS = [
+  {
+    value: 'next',
+    label: 'The pay period it pays for',
+    hint: 'A paycheck covers the period starting on or after its due date: a paycheck on the 15th counts toward the 16th–end, and one at the end of the month counts toward the next month’s 1st–15th.',
+  },
+  {
+    value: 'same',
+    label: 'The pay period it falls in',
+    hint: 'A paycheck due the 1st–15th counts toward the 1st–15th, and one due the 16th–end counts toward the 16th–end.',
+  },
+] as const;
+
+function PlanSettings() {
+  const { data, setData } = useApi<{ paycheck_period: string }>('/settings');
+  const { toast } = useData();
+  const save = async (paycheck_period: string) => {
+    setData(await api('/settings', { method: 'PUT', body: { paycheck_period } }));
+    toast('Saved');
+  };
+  if (!data) return null;
+  return (
+    <div className="card" style={{ maxWidth: 720 }}>
+      <h3>Pay periods</h3>
+      <p className="muted small" style={{ margin: '4px 0 12px' }}>
+        The Spending Plan month view splits bills into two pay periods (1st–15th and 16th–end) and shows what’s left of your paychecks for each.
+        Choose which pay period a paycheck counts toward.
+      </p>
+      <div className="stack" style={{ gap: 10 }}>
+        {PAYCHECK_PERIOD_OPTIONS.map((o) => (
+          <label key={o.value} className="check" style={{ alignItems: 'flex-start' }}>
+            <input type="radio" name="paycheck_period" checked={data.paycheck_period === o.value} onChange={() => save(o.value)} style={{ marginTop: 3 }} />
+            <span>
+              <span style={{ fontWeight: 600 }}>{o.label}</span>
+              <span className="faint small" style={{ display: 'block' }}>{o.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

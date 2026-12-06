@@ -35,6 +35,9 @@ interface PlanData {
   budgeted_cents: number;
   items: PlanItem[];
   earlier_unpaid: PlanItem[];
+  /** paychecks due the 16th–end of last month (they can fund this month's 1st–15th) */
+  prev_income?: PlanItem[];
+  settings?: { paycheck_period: 'next' | 'same' };
 }
 interface Suggestion {
   payee: string;
@@ -223,8 +226,22 @@ function MonthView({ data, onOpen, onLink, onUnlink, onAdd, onDetect }: {
   const groups = [
     { title: 'Earlier — still not seen', hint: 'Due in the last 60 days with no payment linked', list: data.earlier_unpaid },
     { title: 'Income', hint: '', list: data.items.filter((i) => i.kind === 'income') },
-    { title: 'Bills & subscriptions', hint: '', list: data.items.filter((i) => i.kind !== 'income') },
   ];
+  const bills = data.items.filter((i) => i.kind !== 'income');
+  const day = (i: PlanItem) => Number(i.due_date.slice(8));
+  const lastDay = new Date(Number(data.month.slice(0, 4)), Number(data.month.slice(5, 7)), 0).getDate();
+  // monthly bucket savings and category goals are split evenly between the two pay periods
+  const half = (cents: number) => [Math.floor(cents / 2), cents - Math.floor(cents / 2)] as const;
+  const [bucket1, bucket2] = half(data.summary.bucket_contrib_cents);
+  const [goals1, goals2] = half(data.budgeted_cents);
+  // Which paychecks count toward each pay period (Settings → Pay periods). 'next': a paycheck pays for the period that
+  // starts on or after its due date — the 1st funds the 1st–15th, the 2nd–15th fund the 16th–end, and the 16th–end
+  // fund next month's 1st–15th. 'same': a paycheck counts in the period its due date falls in.
+  const fundedNext = (data.settings?.paycheck_period ?? 'next') === 'next';
+  const income = data.items.filter((i) => i.kind === 'income');
+  const income1 = fundedNext ? [...(data.prev_income ?? []), ...income.filter((i) => day(i) === 1)] : income.filter((i) => day(i) <= 15);
+  const income2 = fundedNext ? income.filter((i) => day(i) >= 2 && day(i) <= 15) : income.filter((i) => day(i) > 15);
+  const row = (o: PlanItem) => <PlanRow key={`${o.bill_id}-${o.due_date}`} o={o} onOpen={onOpen} onLink={onLink} onUnlink={onUnlink} />;
   return (
     <div className="stack" style={{ gap: 16 }}>
       {groups.map((g) =>
@@ -236,12 +253,59 @@ function MonthView({ data, onOpen, onLink, onUnlink, onAdd, onDetect }: {
               <span className="spacer" />
               <span className="muted small">{g.list.filter((i) => i.status === 'paid').length} of {g.list.length} linked</span>
             </div>
-            {g.list.map((o) => (
-              <PlanRow key={`${o.bill_id}-${o.due_date}`} o={o} onOpen={onOpen} onLink={onLink} onUnlink={onUnlink} />
-            ))}
+            {g.list.map(row)}
           </div>
         ) : null,
       )}
+      <div className="card">
+        <div className="row" style={{ marginBottom: 4 }}>
+          <h3>Bills & subscriptions</h3>
+          <span className="spacer" />
+          <span className="muted small">{bills.filter((i) => i.status === 'paid').length} of {bills.length} linked</span>
+        </div>
+        {bills.filter((i) => day(i) <= 15).map(row)}
+        <PeriodSummary month={data.month} from={1} to={15} income={income1} bills={bills.filter((i) => day(i) <= 15)} bucketCents={bucket1} goalCents={goals1} fundedNext={fundedNext} />
+        {bills.filter((i) => day(i) > 15).map(row)}
+        <PeriodSummary month={data.month} from={16} to={lastDay} income={income2} bills={bills.filter((i) => day(i) > 15)} bucketCents={bucket2} goalCents={goals2} fundedNext={fundedNext} />
+      </div>
+    </div>
+  );
+}
+
+/** Totals for one pay period (1st–15th or 16th–end): the paychecks assigned to it minus bills due in it and half the month's savings and goals. */
+function PeriodSummary({ month, from, to, income, bills, bucketCents, goalCents, fundedNext }: {
+  month: string; from: number; to: number; income: PlanItem[]; bills: PlanItem[]; bucketCents: number; goalCents: number; fundedNext: boolean;
+}) {
+  const paycheckDates = income.map((i) => fmtShortDate(i.due_date)).join(', ');
+  const received = income.reduce((s, i) => s + (i.transaction ? i.transaction.amount_cents : 0), 0);
+  // a paycheck that already arrived counts at what was actually deposited
+  const incomeTotal = income.reduce((s, i) => s + (i.transaction ? i.transaction.amount_cents : i.amount_cents), 0);
+  const billsTotal = bills.reduce((s, i) => s + i.amount_cents, 0);
+  const paid = bills.reduce((s, i) => s + (i.transaction ? Math.abs(i.transaction.amount_cents) : 0), 0);
+  const toCome = bills.filter((i) => i.status !== 'paid').reduce((s, i) => s + i.amount_cents, 0);
+  const leftover = incomeTotal - billsTotal - bucketCents - goalCents;
+  const label = `${fmtMonth(month).split(' ')[0]} ${from}–${to}`;
+  return (
+    <div style={{ background: 'var(--surface-2)', borderRadius: 10, padding: 14, margin: '10px 0 14px' }}>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <h3 style={{ fontSize: 14 }}>{label} · pay period</h3>
+        <span className="spacer" />
+        <span className="muted small">
+          {bills.length} bill{bills.length === 1 ? '' : 's'} · {income.length ? `paid from ${income.length === 1 ? 'paycheck' : 'paychecks'} due ${paycheckDates}` : 'no paychecks'}
+        </span>
+      </div>
+      <div className="grid cols-4" style={{ alignItems: 'end' }}>
+        <PlanStat label="Income" cents={incomeTotal} sub={income.length ? `${fmt(received)} received so far` : fundedNext ? 'no paycheck funds this period' : 'none due this period'} />
+        <PlanStat label="− Bills & subscriptions" cents={billsTotal} sub={`${fmt(paid)} paid · ${fmt(toCome)} still to come`} />
+        <PlanStat label="− Bucket savings" cents={bucketCents} sub="half of the month" />
+        <PlanStat label="− Category goals" cents={goalCents} sub="half of the month" />
+      </div>
+      <div className="row" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+        <div>
+          <div className="stat-label">{leftover >= 0 ? 'Left over this period' : 'Short this period by'}</div>
+          <div className={`stat-value ${leftover >= 0 ? 'pos' : 'neg'}`}>{fmt(Math.abs(leftover))}</div>
+        </div>
+      </div>
     </div>
   );
 }

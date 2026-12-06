@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { all, get, run, tx } from '../db.ts';
+import { all, get, getSettings, run, tx } from '../db.ts';
 import {
   type Bill, EFFECTIVE_KIND, FREQUENCIES, billSchedule, parseMonthDays, categoryTree, detectRecurring, matchBills, nextDue, txCount,
 } from '../services.ts';
@@ -294,7 +294,14 @@ planning.get('/plan', (req, res) => {
   const earlier = month === monthOf(t)
     ? bills.flatMap((b) => billSchedule(b, addDays(from, -60), addDays(from, -1)).filter((o) => o.status === 'overdue').map(decorate(b)))
     : [];
-  res.json({ month, summary: monthSummary(month), budgeted_cents: budgetedTotal(month), items, earlier_unpaid: earlier });
+  // paychecks due the 16th–end of last month, which can fund this month's 1st–15th pay period
+  const prevMonth = addMonthsToMonth(month, -1);
+  const prevIncome = bills.filter((b) => b.kind === 'income')
+    .flatMap((b) => billSchedule(b, `${prevMonth}-16`, monthEnd(prevMonth)).map(decorate(b)));
+  res.json({
+    month, summary: monthSummary(month), budgeted_cents: budgetedTotal(month), items, earlier_unpaid: earlier,
+    prev_income: prevIncome, settings: getSettings(),
+  });
 });
 
 // ================================================================ buckets (sinking funds)

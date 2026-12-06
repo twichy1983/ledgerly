@@ -147,7 +147,25 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE bills ADD COLUMN month_days TEXT;
   `,
+  // v4: app preferences (key/value)
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
 ];
+
+/** App preferences, with their defaults and allowed values. */
+export const SETTINGS: Record<string, { default: string; values: string[] }> = {
+  // which pay period a paycheck counts toward: the one it pays for (the next period starting on or after its
+  // due date — the 15th funds the 16th–end, the last day funds next month's 1st–15th) or the one it falls in
+  paycheck_period: { default: 'next', values: ['next', 'same'] },
+};
+
+export function getSettings(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, s] of Object.entries(SETTINGS)) out[k] = s.default;
+  for (const r of all<{ key: string; value: string }>('SELECT key, value FROM settings')) if (r.key in SETTINGS) out[r.key] = r.value;
+  return out;
+}
 
 function migrate() {
   const { user_version } = get<{ user_version: number }>('PRAGMA user_version')!;
