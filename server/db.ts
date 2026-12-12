@@ -151,6 +151,14 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+  // v5: linking individual transactions to buckets
+  `
+  -- the bucket chosen by hand (NULL = follow the category's bucket, if it has one)
+  ALTER TABLE transactions ADD COLUMN bucket_id INTEGER REFERENCES buckets(id) ON DELETE SET NULL;
+  -- 1 when the user said this transaction doesn't belong to any bucket, even if its category does
+  ALTER TABLE transactions ADD COLUMN bucket_excluded INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX tx_bucket ON transactions(bucket_id);
+  `,
 ];
 
 /** App preferences, with their defaults and allowed values. */

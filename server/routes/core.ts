@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { SETTINGS, all, get, getSettings, run, tx } from '../db.ts';
-import { applyRules, findRule, loadRules, matchBills } from '../services.ts';
+import { EFFECTIVE_BUCKET, applyRules, findRule, loadRules, matchBills } from '../services.ts';
 import { HttpError, cleanPayee, intOrNull, isISODate, required, strOrNull } from '../util.ts';
 
 export const core = Router();
@@ -143,7 +143,8 @@ function txFilters(q: any) {
   if (isISODate(q.to)) (where.push('t.date <= ?'), params.push(q.to));
   if (q.import_id) (where.push('t.import_id = ?'), params.push(Number(q.import_id)));
   if (q.bucket_id) {
-    where.push('t.category_id IN (SELECT id FROM categories WHERE bucket_id = ? OR parent_id IN (SELECT id FROM categories WHERE bucket_id = ?))');
+    // like the bucket's balance: category spending counts from its start month, hand-linked transactions always do
+    where.push(`${EFFECTIVE_BUCKET} = ? AND (t.bucket_id IS NOT NULL OR t.date >= (SELECT start_month || '-01' FROM buckets WHERE id = ?))`);
     params.push(Number(q.bucket_id), Number(q.bucket_id));
   }
   if (q.q) {
@@ -155,12 +156,23 @@ function txFilters(q: any) {
 }
 
 const TX_SELECT = `SELECT t.*, a.name AS account_name, c.name AS category_name, c.kind AS category_kind,
-                          COALESCE(c.color, pc.color) AS category_color, pc.name AS parent_category_name, b.name AS bill_name
+                          COALESCE(c.color, pc.color) AS category_color, pc.name AS parent_category_name, b.name AS bill_name,
+                          bk.name AS bucket_name, bk.color AS bucket_color
                      FROM transactions t
                      JOIN accounts a ON a.id = t.account_id
                      LEFT JOIN categories c ON c.id = t.category_id
                      LEFT JOIN categories pc ON pc.id = c.parent_id
-                     LEFT JOIN bills b ON b.id = t.bill_id`;
+                     LEFT JOIN bills b ON b.id = t.bill_id
+                     LEFT JOIN buckets bk ON bk.id = ${EFFECTIVE_BUCKET} AND (t.bucket_id IS NOT NULL OR t.date >= bk.start_month || '-01')`;
+
+/** Reads a bucket choice from the client: 'auto' (follow the category), 'none' (no bucket), or a bucket id. */
+function bucketLink(v: unknown): { id: number | null; excluded: 0 | 1 } {
+  if (v === 'auto') return { id: null, excluded: 0 };
+  if (v === 'none') return { id: null, excluded: 1 };
+  const id = intOrNull(v);
+  if (!id || !get('SELECT 1 FROM buckets WHERE id = ?', id)) throw new HttpError(400, 'Choose a bucket');
+  return { id, excluded: 0 };
+}
 
 core.get('/transactions', (req, res) => {
   const { sql, params } = txFilters(req.query);
@@ -173,7 +185,7 @@ core.get('/transactions', (req, res) => {
     `SELECT COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN t.amount_cents > 0 THEN t.amount_cents END), 0) AS inflow_cents,
             COALESCE(SUM(CASE WHEN t.amount_cents < 0 THEN t.amount_cents END), 0) AS outflow_cents
-       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id ${sql}`,
+       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id ${sql}`,
     ...params,
   );
   res.json({ rows, ...totals });
@@ -185,10 +197,11 @@ core.post('/transactions', (req, res) => {
   const amount = intOrNull(b.amount_cents);
   if (amount === null) throw new HttpError(400, 'Amount is required');
   const description = required(b.description, 'Description');
+  const bucket = bucketLink(b.bucket ?? 'auto');
   const { id } = run(
-    'INSERT INTO transactions (account_id, date, amount_cents, description, payee, category_id, notes, fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO transactions (account_id, date, amount_cents, description, payee, category_id, notes, fingerprint, bucket_id, bucket_excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     Number(b.account_id), b.date, amount, description, strOrNull(b.payee) ?? cleanPayee(description), intOrNull(b.category_id), strOrNull(b.notes),
-    `manual:${Date.now()}:${Math.random()}`,
+    `manual:${Date.now()}:${Math.random()}`, bucket.id, bucket.excluded,
   );
   if (!b.category_id) applyRules({ ids: [id] });
   matchBills({ ids: [id] });
@@ -209,10 +222,12 @@ core.put('/transactions/:id', (req, res) => {
     notes: b.notes !== undefined ? strOrNull(b.notes) : cur.notes,
   };
   if (!isISODate(next.date)) throw new HttpError(400, 'Date must be YYYY-MM-DD');
+  const bucket = b.bucket !== undefined ? bucketLink(b.bucket) : null;
   let similar = 0;
   tx(() => {
     run('UPDATE transactions SET date = ?, amount_cents = ?, payee = ?, category_id = ?, bill_id = ?, notes = ? WHERE id = ?',
       next.date, next.amount_cents, next.payee, next.category_id, next.bill_id, next.notes, id);
+    if (bucket) run('UPDATE transactions SET bucket_id = ?, bucket_excluded = ? WHERE id = ?', bucket.id, bucket.excluded, id);
     // a hand-made link change sticks: auto-matching won't override it
     if (next.bill_id !== cur.bill_id) run('UPDATE transactions SET bill_locked = 1, bill_due_date = NULL WHERE id = ?', id);
     // "apply to all from this payee"
@@ -237,6 +252,10 @@ core.post('/transactions/bulk', (req, res) => {
     if (req.body.action === 'delete') changed = run(`DELETE FROM transactions WHERE id IN (${inList})`).changes;
     if ('category_id' in req.body) changed = run(`UPDATE transactions SET category_id = ? WHERE id IN (${inList})`, intOrNull(req.body.category_id)).changes;
     if ('bill_id' in req.body) changed = run(`UPDATE transactions SET bill_id = ?, bill_due_date = NULL, bill_locked = 1 WHERE id IN (${inList})`, intOrNull(req.body.bill_id)).changes;
+    if ('bucket' in req.body) {
+      const bucket = bucketLink(req.body.bucket);
+      changed = run(`UPDATE transactions SET bucket_id = ?, bucket_excluded = ? WHERE id IN (${inList})`, bucket.id, bucket.excluded).changes;
+    }
   });
   res.json({ changed });
 });

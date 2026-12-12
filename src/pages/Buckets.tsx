@@ -49,7 +49,7 @@ export default function Buckets() {
         <button className="primary" onClick={() => setEditing({ color: COLORS[(data?.length ?? 0) % COLORS.length] })}><Plus size={16} /> New bucket</button>
       </div>
       <p className="muted" style={{ marginTop: -8, marginBottom: 16, maxWidth: 760 }}>
-        Buckets are savings set aside for irregular costs. Each month a bucket fills by its monthly amount; spending in its linked categories draws it down. Unused money rolls over.
+        Buckets are savings set aside for irregular costs. Each month a bucket fills by its monthly amount; spending in its linked categories, and any transaction you link to it yourself, draws it down. Unused money rolls over. To link one, open it in <Link to="/transactions">Transactions</Link> and pick a bucket, or select several and use “Link to bucket”.
       </p>
 
       <div className="grid cols-3" style={{ marginBottom: 16 }}>
@@ -179,7 +179,7 @@ function BucketEditor({ bucket, onClose, onSaved }: { bucket: Partial<Bucket> & 
         <label className="field">Set aside each month<MoneyInput value={f.monthly} onChange={(v) => set({ monthly: v })} /></label>
         <label className="field">Savings goal <span className="hint">(optional)</span><MoneyInput value={f.target} onChange={(v) => set({ target: v })} placeholder="No goal" /></label>
         <label className="field">Goal date <span className="hint">(optional)</span><input type="date" value={f.target_date} onChange={(e) => set({ target_date: e.target.value })} /></label>
-        <label className="field">Start filling from<input type="month" value={f.start_month} onChange={(e) => set({ start_month: e.target.value })} /><span className="hint">Spending before this month doesn't count.</span></label>
+        <label className="field">Start filling from<input type="month" value={f.start_month} onChange={(e) => set({ start_month: e.target.value })} /><span className="hint">Category spending before this month doesn't count. Transactions you link yourself always do.</span></label>
         {!bucket.id ? (
           <label className="field">Already saved <span className="hint">(optional starting balance)</span><MoneyInput value={f.opening} onChange={(v) => set({ opening: v })} /></label>
         ) : (

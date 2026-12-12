@@ -54,6 +54,13 @@ export interface Transaction {
   parent_category_name: string | null;
   bill_id: number | null;
   bill_name: string | null;
+  /** bucket linked by hand; null = follows the category's bucket */
+  bucket_id: number | null;
+  /** 1 = kept out of buckets by hand */
+  bucket_excluded: number;
+  /** the bucket it counts toward, by hand or through its category */
+  bucket_name: string | null;
+  bucket_color: string | null;
   notes: string | null;
   import_id: number | null;
 }

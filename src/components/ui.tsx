@@ -1,6 +1,6 @@
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, type Account, type Bill, type Category } from '../api';
+import { api, type Account, type Bill, type Bucket, type Category } from '../api';
 import { fmt, fmtMonth, shiftMonth, thisMonth } from '../format';
 
 // ---------------------------------------------------------------- data hooks
@@ -32,11 +32,12 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
   return { data, error, loading, reload: load, setData };
 }
 
-// Reference data used everywhere (accounts, categories, bills) + toast.
+// Reference data used everywhere (accounts, categories, bills, buckets) + toast.
 interface RefData {
   accounts: Account[];
   categories: Category[];
   bills: Bill[];
+  buckets: Bucket[];
   reload: () => Promise<void>;
   toast: (msg: string) => void;
   catById: Map<number, Category>;
@@ -48,14 +49,16 @@ export function RefProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
+  const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const timer = useRef<number>(0);
   const reload = useCallback(async (attempt = 0): Promise<void> => {
     try {
-      const [a, c, b] = await Promise.all([api<Account[]>('/accounts'), api<Category[]>('/categories'), api<Bill[]>('/bills')]);
+      const [a, c, b, k] = await Promise.all([api<Account[]>('/accounts'), api<Category[]>('/categories'), api<Bill[]>('/bills'), api<Bucket[]>('/buckets')]);
       setAccounts(a);
       setCategories(c);
       setBills(b);
+      setBuckets(k);
     } catch {
       // the API may still be starting (or restarting in dev) — retry for a few seconds
       if (attempt < 10) setTimeout(() => reload(attempt + 1), 700);
@@ -71,7 +74,7 @@ export function RefProvider({ children }: { children: ReactNode }) {
   }, []);
   const catById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   return (
-    <RefCtx.Provider value={{ accounts, categories, bills, reload, toast, catById }}>
+    <RefCtx.Provider value={{ accounts, categories, bills, buckets, reload, toast, catById }}>
       {children}
       {msg && <div className="toast">{msg}</div>}
     </RefCtx.Provider>

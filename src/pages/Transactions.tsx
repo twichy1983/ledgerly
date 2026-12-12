@@ -1,4 +1,4 @@
-import { Link2, Plus, Search, Trash2, X } from 'lucide-react';
+import { Link2, PiggyBank, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, qs, type Transaction } from '../api';
@@ -23,7 +23,7 @@ function presetRange(p: string): { from?: string; to?: string } {
 }
 
 export default function Transactions() {
-  const { accounts, bills, toast, reload: reloadRef } = useData();
+  const { accounts, bills, buckets, toast, reload: reloadRef } = useData();
   const [params, setParams] = useSearchParams();
   const filters = Object.fromEntries(params.entries());
   const [rows, setRows] = useState<Transaction[]>([]);
@@ -103,12 +103,12 @@ export default function Transactions() {
     const chips: { key: string; label: string }[] = [];
     if (filters.import_id) chips.push({ key: 'import_id', label: `From import #${filters.import_id}` });
     if (filters.bill_id) chips.push({ key: 'bill_id', label: filters.bill_id === 'any' ? 'Linked to any planned payment' : `Planned payment: ${bills.find((b) => b.id === Number(filters.bill_id))?.name ?? filters.bill_id}` });
-    if (filters.bucket_id) chips.push({ key: 'bucket_id', label: `Bucket #${filters.bucket_id}` });
+    if (filters.bucket_id) chips.push({ key: 'bucket_id', label: `Bucket: ${buckets.find((b) => b.id === Number(filters.bucket_id))?.name ?? filters.bucket_id}` });
     if (filters.kind) chips.push({ key: 'kind', label: `Type: ${filters.kind}` });
     if (filters.from && !filters.range) chips.push({ key: 'from', label: `From ${fmtDate(filters.from)}` });
     if (filters.to && !filters.range) chips.push({ key: 'to', label: `To ${fmtDate(filters.to)}` });
     return chips;
-  }, [filters, bills]);
+  }, [filters, bills, buckets]);
 
   return (
     <div>
@@ -160,6 +160,12 @@ export default function Transactions() {
               <option value="none">— Remove link —</option>
               {bills.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
+            <select className="compact" value="" aria-label="Link to bucket" onChange={(e) => e.target.value && bulk({ bucket: e.target.value }, 'Updated the bucket for')}>
+              <option value="">Link to bucket…</option>
+              {buckets.filter((b) => !b.archived).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              <option value="none">— Not in any bucket —</option>
+              <option value="auto">— Follow category —</option>
+            </select>
             <button className="small" onClick={() => bulk({ category_id: null }, 'Uncategorized')}>Clear category</button>
             <button className="small danger" onClick={() => confirm(`Delete ${selected.size} transactions?`) && bulk({ action: 'delete' }, 'Deleted')}><Trash2 size={14} /> Delete</button>
             <button className="small ghost" onClick={() => setSelected(new Set())}>Cancel</button>
@@ -198,6 +204,11 @@ export default function Transactions() {
                       <div className="row" style={{ gap: 6 }}>
                         <span className="ellipsis" style={{ fontWeight: 550 }}>{t.payee ?? t.description}</span>
                         {t.bill_name && <span className="badge blue" title="Linked planned payment"><Link2 size={11} />{t.bill_name}</span>}
+                        {t.bucket_name && (
+                          <span className="badge" title={t.bucket_id ? 'Bucket (linked by you)' : 'Bucket (from its category)'}>
+                            <PiggyBank size={11} color={t.bucket_color ?? undefined} />{t.bucket_name}
+                          </span>
+                        )}
                       </div>
                       <div className="faint small ellipsis">{t.description}{t.notes ? ` · ${t.notes}` : ''}</div>
                     </td>
@@ -258,7 +269,7 @@ function CategoryFilter({ value, onChange }: { value: string; onChange: (v: stri
 }
 
 export function TransactionEditor({ tx, onClose, onSaved }: { tx: Transaction | null; onClose: () => void; onSaved: (msg?: string) => void }) {
-  const { accounts, bills } = useData();
+  const { accounts, bills, buckets, catById } = useData();
   const isNew = !tx;
   const [f, setF] = useState({
     account_id: tx?.account_id ?? accounts[0]?.id ?? 0,
@@ -269,6 +280,7 @@ export function TransactionEditor({ tx, onClose, onSaved }: { tx: Transaction | 
     direction: tx && tx.amount_cents > 0 ? 'in' : 'out',
     category_id: tx?.category_id ?? null,
     bill_id: tx?.bill_id ?? null,
+    bucket: tx?.bucket_excluded ? 'none' : tx?.bucket_id ? String(tx.bucket_id) : 'auto',
     notes: tx?.notes ?? '',
   });
   const [applySimilar, setApplySimilar] = useState(false);
@@ -276,6 +288,10 @@ export function TransactionEditor({ tx, onClose, onSaved }: { tx: Transaction | 
   const [similarCount, setSimilarCount] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  // the bucket this would count toward if left to follow its category
+  const cat = f.category_id ? catById.get(f.category_id) : undefined;
+  const autoBucketId = cat?.bucket_id ?? (cat?.parent_id ? catById.get(cat.parent_id)?.bucket_id : null);
+  const autoBucket = buckets.find((b) => b.id === autoBucketId);
   const categoryChanged = !isNew && f.category_id !== tx!.category_id;
 
   useEffect(() => {
@@ -295,7 +311,7 @@ export function TransactionEditor({ tx, onClose, onSaved }: { tx: Transaction | 
       } else {
         const r = await api<{ similar_updated: number }>(`/transactions/${tx!.id}`, {
           method: 'PUT',
-          body: { date: f.date, payee: f.payee, amount_cents, category_id: f.category_id, bill_id: f.bill_id, notes: f.notes, apply_to_similar: categoryChanged && applySimilar, create_rule: createRule },
+          body: { date: f.date, payee: f.payee, amount_cents, category_id: f.category_id, bill_id: f.bill_id, bucket: f.bucket, notes: f.notes, apply_to_similar: categoryChanged && applySimilar, create_rule: createRule },
         });
         onSaved(r.similar_updated ? `Updated this and ${r.similar_updated} other transactions` : createRule ? 'Saved and created a rule' : undefined);
       }
@@ -365,6 +381,15 @@ export function TransactionEditor({ tx, onClose, onSaved }: { tx: Transaction | 
             <option value="">— Not linked —</option>
             {bills.map((b) => <option key={b.id} value={b.id}>{b.name} ({fmt(b.amount_cents)})</option>)}
           </select>
+        </label>
+        <label className="field full">
+          Bucket
+          <select value={f.bucket} onChange={(e) => set({ bucket: e.target.value })}>
+            <option value="auto">{autoBucket ? `Follow category: ${autoBucket.name}` : 'Follow category (no bucket)'}</option>
+            {buckets.filter((b) => !b.archived || String(b.id) === f.bucket).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            <option value="none">Not in any bucket</option>
+          </select>
+          <span className="hint">Money out draws the bucket down; money in, like a refund, adds to it.</span>
         </label>
         <label className="field full">
           Notes

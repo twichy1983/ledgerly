@@ -398,6 +398,12 @@ export function categoryTree(): { cats: Category[]; descendants: Map<number, num
 /** SQL expression giving the effective kind of a transaction (uncategorized: sign decides). Needs `t` and `c` aliases. */
 export const EFFECTIVE_KIND = `COALESCE(c.kind, CASE WHEN t.amount_cents < 0 THEN 'expense' ELSE 'income' END)`;
 
+/**
+ * SQL expression giving the bucket a transaction counts toward: the one linked by hand, else its category's, else its
+ * category group's; NULL when kept out of buckets by hand. Needs `t`, `c` (category) and `pc` (parent category) aliases.
+ */
+export const EFFECTIVE_BUCKET = `CASE WHEN t.bucket_excluded = 1 THEN NULL ELSE COALESCE(t.bucket_id, c.bucket_id, pc.bucket_id) END`;
+
 export function txCount(where = '1=1'): number {
   return get<{ n: number }>(`SELECT COUNT(*) n FROM transactions WHERE ${where}`)!.n;
 }

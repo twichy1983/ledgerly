@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { all, get, getSettings, run, tx } from '../db.ts';
 import {
-  type Bill, EFFECTIVE_KIND, FREQUENCIES, billSchedule, parseMonthDays, categoryTree, detectRecurring, matchBills, nextDue, txCount,
+  type Bill, EFFECTIVE_BUCKET, EFFECTIVE_KIND, FREQUENCIES, billSchedule, parseMonthDays, categoryTree, detectRecurring, matchBills, nextDue, txCount,
 } from '../services.ts';
 import {
   HttpError, addDays, addMonthsToMonth, daysBetween, intOrNull, isISODate, isMonth, monthEnd, monthOf, monthStart, monthsBetween, required, strOrNull, today,
@@ -322,9 +322,15 @@ function bucketState(b: Bucket, month: string) {
   const months = month >= b.start_month ? monthsBetween(b.start_month, month) + 1 : 0;
   const adjustments = all('SELECT * FROM bucket_adjustments WHERE bucket_id = ? ORDER BY date DESC, id DESC', b.id);
   const adjTotal = adjustments.filter((a) => a.date <= end).reduce((s, a) => s + a.amount_cents, 0);
-  const catFilter = 't.category_id IN (SELECT id FROM categories WHERE bucket_id = ? OR parent_id IN (SELECT id FROM categories WHERE bucket_id = ?))';
-  const spentTotal = get<{ s: number }>(`SELECT COALESCE(-SUM(amount_cents), 0) s FROM transactions t WHERE ${catFilter} AND date BETWEEN ? AND ?`, b.id, b.id, monthStart(b.start_month), end)!.s;
-  const spentMonth = get<{ s: number }>(`SELECT COALESCE(-SUM(amount_cents), 0) s FROM transactions t WHERE ${catFilter} AND date BETWEEN ? AND ?`, b.id, b.id, monthStart(month), end)!.s;
+  // Spending that follows a category only counts from the bucket's start month; a transaction linked by hand always counts.
+  const spent = (from: string) => get<{ s: number }>(
+    `SELECT COALESCE(-SUM(t.amount_cents), 0) s FROM transactions t
+       LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id
+      WHERE ${EFFECTIVE_BUCKET} = ? AND t.date BETWEEN ? AND ? AND (t.bucket_id IS NOT NULL OR t.date >= ?)`,
+    b.id, from, end, monthStart(b.start_month),
+  )!.s;
+  const spentTotal = spent('0000-01-01');
+  const spentMonth = spent(monthStart(month));
   const contributed = b.monthly_cents * months + adjTotal;
   const balance = contributed - spentTotal;
   let monthlyNeeded: number | null = null;
