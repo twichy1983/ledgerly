@@ -64,6 +64,17 @@ export interface Transaction {
   notes: string | null;
   import_id: number | null;
 }
+/** Money in and out over a set of transactions (outflow is negative). */
+export interface FlowTotals {
+  total: number;
+  inflow_cents: number;
+  outflow_cents: number;
+  /** transfers among them, which count as neither in nor out */
+  transfer_count: number;
+}
+export interface MonthFlow extends FlowTotals {
+  month: string;
+}
 export type Frequency = 'once' | 'monthly_days' | 'monthly_weekday' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
 export interface Bill {
   id: number;

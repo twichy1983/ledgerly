@@ -1,8 +1,8 @@
 import { Link2, PiggyBank, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, qs, type Transaction } from '../api';
-import { centsToInput, fmt, fmtDate, monthRange, shiftMonth, thisMonth, toCents, todayISO } from '../format';
+import { api, qs, type FlowTotals, type MonthFlow, type Transaction } from '../api';
+import { centsToInput, fmt, fmtDate, fmtMonth, monthRange, shiftMonth, thisMonth, toCents, todayISO } from '../format';
 import { CategoryChip, CategorySelect, Empty, Modal, Money, MoneyInput, useData } from '../components/ui';
 
 const PAGE = 200;
@@ -27,7 +27,8 @@ export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const filters = Object.fromEntries(params.entries());
   const [rows, setRows] = useState<Transaction[]>([]);
-  const [totals, setTotals] = useState({ total: 0, inflow_cents: 0, outflow_cents: 0 });
+  const [totals, setTotals] = useState<FlowTotals>({ total: 0, inflow_cents: 0, outflow_cents: 0, transfer_count: 0 });
+  const [months, setMonths] = useState<MonthFlow[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<Transaction | 'new' | null>(null);
@@ -52,14 +53,34 @@ export default function Transactions() {
     setParams(p, { replace: true });
   };
 
+  // a month picked in the side panel is just a date range covering that month; picking it again clears it
+  const pickedMonth = filters.from && monthRange(filters.from.slice(0, 7)).from === filters.from && monthRange(filters.from.slice(0, 7)).to === filters.to ? filters.from.slice(0, 7) : null;
+  const pickMonth = (m: string) => {
+    const p = new URLSearchParams(params);
+    for (const k of ['from', 'to', 'range']) p.delete(k);
+    if (m !== pickedMonth) {
+      const r = monthRange(m);
+      p.set('from', r.from);
+      p.set('to', r.to);
+    }
+    setParams(p, { replace: true });
+  };
+
   const query = params.toString();
-  const load = async (offset = 0) => {
-    setLoading(true);
+  const apiFilters = () => {
     const f = Object.fromEntries(new URLSearchParams(query).entries());
     delete f.range;
-    const r = await api<{ rows: Transaction[]; total: number; inflow_cents: number; outflow_cents: number }>(`/transactions${qs({ ...f, limit: PAGE, offset })}`);
-    setRows((prev) => (offset ? [...prev, ...r.rows] : r.rows));
-    setTotals({ total: r.total, inflow_cents: r.inflow_cents, outflow_cents: r.outflow_cents });
+    return f;
+  };
+  const loadMonths = async () => setMonths(await api<MonthFlow[]>(`/transactions/months${qs(apiFilters())}`));
+  const load = async (offset = 0) => {
+    setLoading(true);
+    const [{ rows: page, ...t }] = await Promise.all([
+      api<FlowTotals & { rows: Transaction[] }>(`/transactions${qs({ ...apiFilters(), limit: PAGE, offset })}`),
+      offset ? undefined : loadMonths(),
+    ]);
+    setRows((prev) => (offset ? [...prev, ...page] : page));
+    setTotals(t);
     setLoading(false);
   };
   useEffect(() => {
@@ -81,6 +102,9 @@ export default function Transactions() {
     setInlineCat(null);
     const updated = await api<Transaction>(`/transactions/${t.id}`, { method: 'PUT', body: { category_id: categoryId } });
     updateRow(updated);
+    // moving something in or out of a transfer category changes the totals
+    const [{ rows: _, ...totalsNow }] = await Promise.all([api<FlowTotals & { rows: Transaction[] }>(`/transactions${qs({ ...apiFilters(), limit: 1 })}`), loadMonths()]);
+    setTotals(totalsNow);
   };
 
   const bulk = async (body: Record<string, unknown>, msg: string) => {
@@ -173,10 +197,12 @@ export default function Transactions() {
         ) : (
           <span className="muted">
             {totals.total.toLocaleString()} transactions · <span className="pos">{fmt(totals.inflow_cents)} in</span> · <span className="neg">{fmt(totals.outflow_cents)} out</span>
+            {totals.transfer_count > 0 && <> · {totals.transfer_count.toLocaleString()} transfer{totals.transfer_count === 1 ? '' : 's'} not counted</>}
           </span>
         )}
       </div>
 
+      <div className="tx-layout">
       <div className="card flush">
         {rows.length === 0 && !loading ? (
           <Empty title="No transactions found" action={<a href="/import">Import a CSV</a>}>
@@ -235,6 +261,8 @@ export default function Transactions() {
           </div>
         )}
       </div>
+      {months.length > 0 && <MonthTotals months={months} picked={pickedMonth} onPick={pickMonth} />}
+      </div>
 
       {editing && (
         <TransactionEditor
@@ -248,6 +276,29 @@ export default function Transactions() {
         />
       )}
     </div>
+  );
+}
+
+/** Money in / out for every month, beside the list. Clicking a month shows just its transactions. */
+function MonthTotals({ months, picked, onPick }: { months: MonthFlow[]; picked: string | null; onPick: (month: string) => void }) {
+  const now = thisMonth();
+  return (
+    <aside className="card flush month-totals" aria-label="Monthly totals">
+      <div className="month-totals-head"><h2>By month</h2></div>
+      <div className="month-totals-list">
+        {months.map((m) => {
+          const net = m.inflow_cents + m.outflow_cents;
+          return (
+            <button key={m.month} className={`month-total ${m.month === picked ? 'on' : ''}`} aria-pressed={m.month === picked} onClick={() => onPick(m.month)} title={m.month === picked ? 'Show all dates' : `Show only ${fmtMonth(m.month)}`}>
+              <strong>{fmtMonth(m.month, { month: 'short', year: 'numeric' })}{m.month === now && <span className="faint small" style={{ fontWeight: 400 }}> so far</span>}</strong>
+              <span className="muted">In</span><span className="num pos">{fmt(m.inflow_cents)}</span>
+              <span className="muted">Out</span><span className="num neg">{fmt(m.outflow_cents)}</span>
+              <span className="muted">Net</span><span className="num" style={{ fontWeight: 650 }}>{fmt(net, { sign: true })}</span>
+            </button>
+          );
+        })}
+      </div>
+    </aside>
   );
 }
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { SETTINGS, all, get, getSettings, run, tx } from '../db.ts';
-import { EFFECTIVE_BUCKET, applyRules, findRule, loadRules, matchBills } from '../services.ts';
+import { EFFECTIVE_BUCKET, EFFECTIVE_KIND, applyRules, findRule, loadRules, matchBills } from '../services.ts';
 import { HttpError, cleanPayee, intOrNull, isISODate, required, strOrNull } from '../util.ts';
 
 export const core = Router();
@@ -174,6 +174,24 @@ function bucketLink(v: unknown): { id: number | null; excluded: 0 | 1 } {
   return { id, excluded: 0 };
 }
 
+/**
+ * Money in / money out columns. Transfers (card payments, moves between your own accounts) are neither, so they are left
+ * out, unless the filter picks something specific that may itself be a transfer.
+ */
+function flowColumns(q: any): string {
+  const counted = q.category_id || q.kind || q.bill_id || q.bucket_id ? '1' : `${EFFECTIVE_KIND} <> 'transfer'`;
+  return `COALESCE(SUM(CASE WHEN t.amount_cents > 0 AND ${counted} THEN t.amount_cents END), 0) AS inflow_cents,
+          COALESCE(SUM(CASE WHEN t.amount_cents < 0 AND ${counted} THEN t.amount_cents END), 0) AS outflow_cents,
+          COALESCE(SUM(NOT (${counted})), 0) AS transfer_count`;
+}
+const TX_TOTALS_FROM = 'FROM transactions t LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id';
+
+/** Money in and out per calendar month, newest first. Follows every filter except the date range. */
+core.get('/transactions/months', (req, res) => {
+  const { sql, params } = txFilters({ ...req.query, from: undefined, to: undefined });
+  res.json(all(`SELECT substr(t.date, 1, 7) AS month, COUNT(*) AS total, ${flowColumns(req.query)} ${TX_TOTALS_FROM} ${sql} GROUP BY 1 ORDER BY 1 DESC`, ...params));
+});
+
 core.get('/transactions', (req, res) => {
   const { sql, params } = txFilters(req.query);
   const limit = Math.min(Number(req.query.limit) || 100, 1000);
@@ -181,13 +199,7 @@ core.get('/transactions', (req, res) => {
   const sort = req.query.sort === 'amount' ? 't.amount_cents' : req.query.sort === 'payee' ? 'COALESCE(t.payee, t.description)' : 't.date';
   const dir = req.query.dir === 'asc' ? 'ASC' : 'DESC';
   const rows = all(`${TX_SELECT} ${sql} ORDER BY ${sort} ${dir}, t.id DESC LIMIT ? OFFSET ?`, ...params, limit, offset);
-  const totals = get(
-    `SELECT COUNT(*) AS total,
-            COALESCE(SUM(CASE WHEN t.amount_cents > 0 THEN t.amount_cents END), 0) AS inflow_cents,
-            COALESCE(SUM(CASE WHEN t.amount_cents < 0 THEN t.amount_cents END), 0) AS outflow_cents
-       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories pc ON pc.id = c.parent_id ${sql}`,
-    ...params,
-  );
+  const totals = get(`SELECT COUNT(*) AS total, ${flowColumns(req.query)} ${TX_TOTALS_FROM} ${sql}`, ...params);
   res.json({ rows, ...totals });
 });
 
